@@ -39,6 +39,9 @@ const nextConfig: NextConfig = {
   turbopack: {
     root: projectRoot,
   },
+  experimental: {
+    agentUpgrade: 'security',
+  },
   async redirects() {
     return [
       {
