@@ -5,6 +5,7 @@ const source = {
     userName: ' Aisha Rahman ',
     userEmail: 'aisha@example.com',
     organiserName: 'Noor Collective',
+    organiserDefaultCurrency: 'eur',
     eventTitle: 'Community Iftar Night',
     eventDate: '2027-03-06',
     city: 'Dublin',
@@ -27,6 +28,8 @@ describe('sponsorship form', () => {
             expectedAttendance: '250',
             role: '',
             communitySize: '',
+            amountRequested: '',
+            currency: 'EUR',
             placements: [],
         });
     });
@@ -41,8 +44,8 @@ describe('sponsorship form', () => {
     });
 
     it('requires contact, audience and event logistics, with the event name and details optional', () => {
-        const form = { ...buildSponsorshipPrefill(source), communitySize: '4k Instagram' };
-        for (const field of ['name', 'email', 'organisation', 'communitySize', 'eventDate', 'expectedAttendance', 'city', 'country'] as const) {
+        const form = { ...buildSponsorshipPrefill(source), communitySize: '4k Instagram', amountRequested: '250' };
+        for (const field of ['name', 'email', 'organisation', 'communitySize', 'eventDate', 'expectedAttendance', 'city', 'country', 'amountRequested', 'currency'] as const) {
             expect(toSponsorshipDetails({ ...form, [field]: ' ' })).toBeNull();
         }
         expect(toSponsorshipDetails({ ...form, eventTitle: '', eventDetails: '' })).toMatchObject({
@@ -54,7 +57,7 @@ describe('sponsorship form', () => {
     it('trims answers into the API payload and drops blank optional ones', () => {
         const form = buildSponsorshipPrefill(source);
 
-        const details = toSponsorshipDetails({ ...form, role: 'Events lead', communitySize: '4k Instagram', whatsapp: '  ', eventDetails: ' Family activities ', furtherDetails: ' Community fundraiser ', placements: ['poster', 'qr'] });
+        const details = toSponsorshipDetails({ ...form, role: 'Events lead', communitySize: '4k Instagram', whatsapp: '  ', eventDetails: ' Family activities ', furtherDetails: ' Community fundraiser ', placements: ['poster', 'qr'], amountRequested: ' 850,75 ', currency: 'GBP' });
 
         expect(details).toEqual({
             name: 'Aisha Rahman',
@@ -69,6 +72,7 @@ describe('sponsorship form', () => {
             country: 'Ireland',
             expectedAttendance: 250,
             communitySize: '4k Instagram',
+            requestedAmount: { minorUnits: 85075, currency: 'GBP' },
             furtherDetails: 'Community fundraiser',
             placements: ['poster', 'qr'],
             notes: undefined,
@@ -76,9 +80,18 @@ describe('sponsorship form', () => {
     });
 
     it('rejects an attendance that is not a whole positive number', () => {
-        const form = { ...buildSponsorshipPrefill(source), role: 'Lead', communitySize: '500' };
+        const form = { ...buildSponsorshipPrefill(source), role: 'Lead', communitySize: '500', amountRequested: '250' };
 
         expect(toSponsorshipDetails({ ...form, expectedAttendance: '2.5' })).toBeNull();
         expect(toSponsorshipDetails({ ...form, expectedAttendance: '0' })).toBeNull();
+    });
+
+    it('rejects invalid amounts and unsupported currencies', () => {
+        const form = { ...buildSponsorshipPrefill(source), communitySize: '500' };
+        for (const amountRequested of ['0', '-20', '0.001', '1e3', '1000000000000']) {
+            expect(toSponsorshipDetails({ ...form, amountRequested })).toBeNull();
+        }
+        expect(toSponsorshipDetails({ ...form, amountRequested: '250', currency: 'XYZ' })).toBeNull();
+        expect(toSponsorshipDetails({ ...form, amountRequested: '.01' })?.requestedAmount).toEqual({ minorUnits: 1, currency: 'EUR' });
     });
 });

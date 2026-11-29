@@ -13,6 +13,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Textarea } from '@/components/ui/textarea';
 import { getUserFriendlyMessage } from '@/lib/notifications';
 import { formatCalendarDate } from '@/lib/display-date';
+import { fromSmallestUnit, SUPPORTED_CURRENCIES } from '@/lib/fees';
 import {
     createSponsorshipRequest,
     fetchSponsorshipRequests,
@@ -21,7 +22,7 @@ import {
     type SponsorshipPlacement,
     type SponsorshipRequestRecord,
 } from '@/lib/sponsorship-api';
-import { sponsorshipContactError, sponsorshipEventError, sponsorshipFormError, toSponsorshipDetails, type SponsorshipFormState } from '@/lib/sponsorship-form';
+import { sponsorshipContactError, sponsorshipCurrency, sponsorshipEventError, sponsorshipFormError, toSponsorshipDetails, type SponsorshipFormState } from '@/lib/sponsorship-form';
 import { cn } from '@/lib/utils';
 
 const PLACEMENT_ICONS: Record<SponsorshipPlacement, typeof Megaphone> = {
@@ -85,7 +86,7 @@ export function SponsorshipStep(props: SponsorshipPanelProps) {
 export function SponsorshipPanel({ source, prefill, showEventNames = false, allRequestsHref, sentHere, onSent }: SponsorshipPanelProps) {
     const key = source ? sourceKey(source) : null;
     // Keyed by source so a stale response never shows another event's or organiser's requests.
-    const [loaded, setLoaded] = useState<{ key: string; requests: SponsorshipRequestRecord[] | null } | null>(null);
+    const [loaded, setLoaded] = useState<{ key: string; requests: SponsorshipRequestRecord[] | null; organiserDefaultCurrency?: string } | null>(null);
     const [modal, setModal] = useState<Modal>(null);
     const [submitting, setSubmitting] = useState(false);
     // The control that opened the dialog, so focus can return to it when the dialog closes.
@@ -105,7 +106,11 @@ export function SponsorshipPanel({ source, prefill, showEventNames = false, allR
         fetchSponsorshipRequests(source)
             .then((res) => {
                 // Merge so a slow initial load cannot hide a request sent while it was in flight.
-                if (!cancelled) setLoaded((prev) => ({ key, requests: mergeRequests(prev?.key === key ? prev.requests : null, res.requests) }));
+                if (!cancelled) setLoaded((prev) => ({
+                    key,
+                    requests: mergeRequests(prev?.key === key ? prev.requests : null, res.requests),
+                    organiserDefaultCurrency: res.organiserDefaultCurrency,
+                }));
             })
             .catch(() => {
                 // Keep requests already shown (e.g. one just sent); only show the error when there is nothing to show.
@@ -121,10 +126,12 @@ export function SponsorshipPanel({ source, prefill, showEventNames = false, allR
     const current = key && loaded?.key === key ? loaded : null;
     const loadState = !key ? 'idle' : !current ? (loads ? 'loading' : 'idle') : current.requests ? 'idle' : 'error';
     const requests = mergeRequests(current?.requests ?? null, sentHere ?? []);
+    const currency = prefill.currency || sponsorshipCurrency(current?.organiserDefaultCurrency);
+    const canStart = Boolean(source) && (currency !== '' || loadState !== 'loading');
 
     return (
         <div className="space-y-5">
-            <OfferPanel disabled={!source} onStart={(opener) => openModal({ kind: 'form' }, opener)} />
+            <OfferPanel disabled={!canStart} onStart={(opener) => openModal({ kind: 'form' }, opener)} />
 
             <div className="rounded-xl border border-border/60 bg-card/50">
                 <div className="flex items-center justify-between gap-3 border-b border-border/40 px-4 py-3">
@@ -138,7 +145,7 @@ export function SponsorshipPanel({ source, prefill, showEventNames = false, allR
                         )}
                     </div>
                     {requests.length > 0 && (
-                        <Button variant="outline" size="sm" onClick={(e) => openModal({ kind: 'form' }, e.currentTarget)}>
+                        <Button variant="outline" size="sm" disabled={!canStart} onClick={(e) => openModal({ kind: 'form' }, e.currentTarget)}>
                             <Plus className="h-3.5 w-3.5" />
                             New request
                         </Button>
@@ -200,7 +207,7 @@ export function SponsorshipPanel({ source, prefill, showEventNames = false, allR
                     {modal?.kind === 'form' && source && key && (
                         <RequestForm
                             titleRef={formTitleRef}
-                            initial={prefill}
+                            initial={{ ...prefill, currency }}
                             submitting={submitting}
                             onCancel={() => setModal(null)}
                             onSubmit={async (details) => {
@@ -210,6 +217,7 @@ export function SponsorshipPanel({ source, prefill, showEventNames = false, allR
                                     setLoaded((prev) => ({
                                         key,
                                         requests: mergeRequests(prev?.key === key ? prev.requests : null, [request]),
+                                        organiserDefaultCurrency: prev?.key === key ? prev.organiserDefaultCurrency : undefined,
                                     }));
                                     onSent?.(request);
                                     setModal({ kind: 'done', email: details.email });
@@ -474,6 +482,38 @@ function RequestForm({
 
                 {step === 2 && (
                     <div className="space-y-6">
+                        <div className="grid grid-cols-[minmax(0,1fr)_7rem] gap-3 sm:max-w-sm">
+                            <div className="space-y-1.5">
+                                <Label className={formLabel} htmlFor="sponsor-amountRequested">
+                                    Amount requested{requiredMark}
+                                </Label>
+                                <Input
+                                    id="sponsor-amountRequested"
+                                    inputMode="decimal"
+                                    value={form.amountRequested}
+                                    onChange={set('amountRequested')}
+                                    required
+                                    className="h-11 bg-background"
+                                />
+                            </div>
+                            <div className="space-y-1.5">
+                                <Label className={formLabel} htmlFor="sponsor-currency">
+                                    Currency{requiredMark}
+                                </Label>
+                                <select
+                                    id="sponsor-currency"
+                                    value={form.currency}
+                                    onChange={set('currency')}
+                                    required
+                                    className="h-11 w-full rounded-md border border-input bg-background px-3 text-base shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 md:text-sm"
+                                >
+                                    <option value="" disabled>Select</option>
+                                    {Object.keys(SUPPORTED_CURRENCIES).map((code) => (
+                                        <option key={code} value={code}>{code}</option>
+                                    ))}
+                                </select>
+                            </div>
+                        </div>
                         <fieldset className="min-w-0">
                             <legend className="sr-only">Sponsorship placements</legend>
                             <div className="flex flex-wrap gap-2">
@@ -576,6 +616,7 @@ function RequestForm({
 function RequestDetails({ request }: { request: SponsorshipRequestRecord }) {
     const d = request.details;
     const placements = d.placements.map((id) => SPONSORSHIP_PLACEMENTS.find((p) => p.id === id)?.label).filter(Boolean).join(', ');
+    const amount = d.requestedAmount;
     const rows: [string, string][] = [
         ['Name', d.name],
         ['Role', d.role || '—'],
@@ -590,6 +631,9 @@ function RequestDetails({ request }: { request: SponsorshipRequestRecord }) {
         ['Community size', d.communitySize || '—'],
         ['Further details', d.furtherDetails || '—'],
         ...(d.upcomingEvents ? [['Other upcoming events', d.upcomingEvents] as [string, string]] : []),
+        ...(amount ? [['Amount requested', new Intl.NumberFormat('en-GB', {
+            style: 'currency', currency: amount.currency, currencyDisplay: 'code',
+        }).format(fromSmallestUnit(amount.minorUnits, amount.currency))] as [string, string]] : []),
         ['Placements', placements || '—'],
         ['Other ideas', d.notes || '—'],
     ];

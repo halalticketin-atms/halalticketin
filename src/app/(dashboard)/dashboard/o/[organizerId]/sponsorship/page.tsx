@@ -11,21 +11,22 @@ export default function SponsorshipPage() {
     const organizerId = useOrganizerFromParams();
     const { user } = useAuth();
     const { organizers } = useOrganizers();
-    const organiserName = organizers.find((o) => o.id === organizerId)?.name;
+    const organiser = organizers.find((o) => o.id === organizerId);
 
     const prefill = useMemo(
         () =>
             buildSponsorshipPrefill({
                 userName: user?.name,
                 userEmail: user?.email,
-                organiserName,
+                organiserName: organiser?.name,
+                organiserDefaultCurrency: organiser?.defaultCurrency,
                 eventTitle: '',
                 eventDate: '',
                 city: '',
                 country: '',
                 totalCapacity: null,
             }),
-        [organiserName, user?.email, user?.name],
+        [organiser?.name, organiser?.defaultCurrency, user?.email, user?.name],
     );
 
     return (

@@ -987,13 +987,14 @@ export function EventWizard({
             userName: user?.name,
             userEmail: user?.email,
             organiserName: eventOrganizer?.name,
+            organiserDefaultCurrency: eventOrganizer?.defaultCurrency,
             eventTitle: formData.title,
             eventDate: formData.date,
             city: formData.city,
             country: formData.country,
             totalCapacity: formData.totalCapacity,
         }),
-        [eventOrganizer?.name, formData.city, formData.country, formData.date, formData.title, formData.totalCapacity, user?.email, user?.name],
+        [eventOrganizer?.name, eventOrganizer?.defaultCurrency, formData.city, formData.country, formData.date, formData.title, formData.totalCapacity, user?.email, user?.name],
     );
     // The dashboard list link only for organisers this user manages (event-only collaborators cannot open it).
     const sponsorshipListOrganizerId = eventOrganizer && eventOrganizer.role !== 'check_in' ? eventOrganizer.id : null;

@@ -1,4 +1,5 @@
 import type { SponsorshipPlacement, SponsorshipRequestInput } from './sponsorship-api';
+import { isSupportedCurrency, toSmallestUnit } from './fees';
 
 // Editable form state; every field is a string so inputs stay controlled.
 export interface SponsorshipFormState {
@@ -13,6 +14,8 @@ export interface SponsorshipFormState {
     country: string;
     expectedAttendance: string;
     communitySize: string;
+    amountRequested: string;
+    currency: string;
     eventDetails: string;
     furtherDetails: string;
     placements: SponsorshipPlacement[];
@@ -23,12 +26,18 @@ export interface SponsorshipPrefillSource {
     userName: string | null | undefined;
     userEmail: string | null | undefined;
     organiserName: string | null | undefined;
+    organiserDefaultCurrency: string | undefined;
     eventTitle: string;
     eventDate: string;
     city: string;
     country: string;
     totalCapacity: number | null | undefined;
 }
+
+export const sponsorshipCurrency = (currency?: string) => {
+    const code = currency?.toUpperCase() ?? '';
+    return isSupportedCurrency(code) ? code : '';
+};
 
 /** Fills the request form with what Halal Ticketin already knows; the organiser can edit all of it. */
 export const buildSponsorshipPrefill = (source: SponsorshipPrefillSource): SponsorshipFormState => ({
@@ -43,6 +52,8 @@ export const buildSponsorshipPrefill = (source: SponsorshipPrefillSource): Spons
     country: source.country.trim(),
     expectedAttendance: source.totalCapacity && source.totalCapacity > 0 ? String(source.totalCapacity) : '',
     communitySize: '',
+    amountRequested: '',
+    currency: sponsorshipCurrency(source.organiserDefaultCurrency),
     eventDetails: '',
     furtherDetails: '',
     placements: [],
@@ -71,8 +82,20 @@ export const sponsorshipEventError = (form: SponsorshipFormState): string | null
     return null;
 };
 
+const decimalAmount = (amount: string) => amount.trim().replace(',', '.');
+
+const sponsorshipAmountError = (form: SponsorshipFormState): string | null => {
+    const amount = decimalAmount(form.amountRequested);
+    if (!amount) return 'Enter the amount requested.';
+    if (!/^\d{0,12}(?:\.\d{1,2})?$/.test(amount) || Number(amount) <= 0) {
+        return 'Enter a positive amount under 1 trillion, with up to two decimal places.';
+    }
+    if (!isSupportedCurrency(form.currency)) return 'Choose a currency.';
+    return null;
+};
+
 export const sponsorshipFormError = (form: SponsorshipFormState) =>
-    sponsorshipContactError(form) ?? sponsorshipEventError(form);
+    sponsorshipContactError(form) ?? sponsorshipEventError(form) ?? sponsorshipAmountError(form);
 
 export const toSponsorshipDetails = (form: SponsorshipFormState): SponsorshipRequestInput | null => {
     if (sponsorshipFormError(form)) return null;
@@ -89,6 +112,10 @@ export const toSponsorshipDetails = (form: SponsorshipFormState): SponsorshipReq
         country: form.country.trim(),
         expectedAttendance: Number(form.expectedAttendance),
         communitySize: form.communitySize.trim(),
+        requestedAmount: {
+            minorUnits: toSmallestUnit(decimalAmount(form.amountRequested), form.currency),
+            currency: form.currency,
+        },
         furtherDetails: optional(form.furtherDetails),
         placements: form.placements,
         notes: optional(form.notes),

@@ -27,6 +27,7 @@ export interface SponsorshipRequestDetails {
     country?: string;
     expectedAttendance?: number;
     communitySize?: string;
+    requestedAmount?: { minorUnits: number; currency: string };
     furtherDetails?: string;
     upcomingEvents?: string;
     placements: SponsorshipPlacement[];
@@ -34,7 +35,7 @@ export interface SponsorshipRequestDetails {
 }
 
 export type SponsorshipRequestInput = SponsorshipRequestDetails & Required<Pick<SponsorshipRequestDetails,
-    'organisation' | 'communitySize' | 'eventDate' | 'city' | 'country' | 'expectedAttendance'
+    'organisation' | 'communitySize' | 'eventDate' | 'city' | 'country' | 'expectedAttendance' | 'requestedAmount'
 >>;
 
 export interface SponsorshipRequestRecord {
@@ -59,7 +60,7 @@ const path = (source: SponsorshipSource) =>
         : `/api/v1/organizers/${encodeURIComponent(source.organizerId)}/sponsorship-requests`;
 
 export const fetchSponsorshipRequests = (source: SponsorshipSource) =>
-    api.get<{ requests: SponsorshipRequestRecord[] }>(path(source));
+    api.get<{ requests: SponsorshipRequestRecord[]; organiserDefaultCurrency?: string }>(path(source));
 
 export const createSponsorshipRequest = (source: SponsorshipSource, details: SponsorshipRequestInput) =>
     api.post<{ request: SponsorshipRequestRecord }>(path(source), { ...details, consent: true });
