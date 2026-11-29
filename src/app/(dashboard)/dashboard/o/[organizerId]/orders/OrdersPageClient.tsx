@@ -72,7 +72,7 @@ import { Separator } from '@/components/ui/separator';
 import api, { getAuthToken, getAuthSessionRevision, getAuthIdentityRevision, subscribeAuthSession } from '@/lib/api';
 import { listOrganizerEvents, type EventRecord } from '@/lib/events-api';
 import { cn } from '@/lib/utils';
-import { formatCustomQuestionDateForDisplay } from '@/lib/custom-question-dates';
+import { formatCalendarDate } from '@/lib/display-date';
 import { toast } from '@/lib/notifications';
 import {
     clearStoredRefundIdempotencyKey,
@@ -404,7 +404,7 @@ const getRefundableTicketPrice = (ticket: OrderTicket) =>
 
 const formatAnswerValue = (answer: Pick<RegistrationAnswer, 'type' | 'value'>) =>
     answer.type === 'date'
-        ? formatCustomQuestionDateForDisplay(answer.value)
+        ? formatCalendarDate(answer.value)
         : answer.value;
 
 const getAnswerValue = (answers: RegistrationAnswer[], questionId: string) => {
@@ -2502,7 +2502,7 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                                                             <div className="min-w-0 flex-1">
                                                                 <p className="truncate font-medium text-foreground">{entry.email}</p>
                                                                 <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                                                                    {entry.ticketTypeName} - {new Date(entry.createdAt).toLocaleDateString()}
+                                                                    {entry.ticketTypeName} - {new Date(entry.createdAt).toLocaleDateString('en-GB', { dateStyle: 'long' })}
                                                                 </p>
                                                             </div>
                                                         </div>
@@ -2587,7 +2587,7 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                                                         <div className="min-w-0">
                                                             <p className="truncate font-medium text-foreground">{entry.email}</p>
                                                             <p className="mt-0.5 truncate text-xs text-muted-foreground md:hidden">
-                                                                {entry.ticketTypeName} - {new Date(entry.createdAt).toLocaleDateString()}
+                                                                {entry.ticketTypeName} - {new Date(entry.createdAt).toLocaleDateString('en-GB', { dateStyle: 'long' })}
                                                             </p>
                                                         </div>
                                                     </TableCell>
@@ -2595,7 +2595,7 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                                                         <span className="block truncate text-muted-foreground">{entry.ticketTypeName}</span>
                                                     </TableCell>
                                                     <TableCell className="hidden text-muted-foreground lg:table-cell">
-                                                        {new Date(entry.createdAt).toLocaleDateString()}
+                                                        {new Date(entry.createdAt).toLocaleDateString('en-GB', { dateStyle: 'long' })}
                                                     </TableCell>
                                                     <TableCell className="text-center">
                                                         <Badge
@@ -3169,7 +3169,7 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                                                         </h4>
                                                         <div className="bg-muted/50 rounded-lg p-3">
                                                             <p className="font-medium">{detailOrder.paymentMethod ?? 'Payment details unavailable'}</p>
-                                                            <p className="text-xs text-muted-foreground">{new Date(detailOrder.createdAt).toLocaleString('en-GB')}</p>
+                                                            <p className="text-xs text-muted-foreground">{new Date(detailOrder.createdAt).toLocaleString('en-GB', { dateStyle: 'long', timeStyle: 'medium' })}</p>
                                                         </div>
                                                     </div>
 
@@ -3187,7 +3187,7 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                                                                             </span>
                                                                         </span>
                                                                         <p className="text-muted-foreground">
-                                                                            {new Date(attempt.createdAt).toLocaleString('en-GB')}
+                                                                            {new Date(attempt.createdAt).toLocaleString('en-GB', { dateStyle: 'long', timeStyle: 'medium' })}
                                                                             {attempt.requestedBy && ` · ${attempt.requestedByName || 'Organiser'}`}
                                                                         </p>
                                                                     </li>
@@ -3717,6 +3717,9 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                                             onChange={(e) => setDateRange({ ...dateRange, start: e.target.value })}
                                             className="mt-1"
                                         />
+                                        {dateRange.start && (
+                                            <p className="mt-1 text-xs text-muted-foreground">{formatCalendarDate(dateRange.start)}</p>
+                                        )}
                                     </div>
                                     <div>
                                         <Label htmlFor="end-date" className="text-sm text-muted-foreground">To</Label>
@@ -3727,6 +3730,9 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                                             onChange={(e) => setDateRange({ ...dateRange, end: e.target.value })}
                                             className="mt-1"
                                         />
+                                        {dateRange.end && (
+                                            <p className="mt-1 text-xs text-muted-foreground">{formatCalendarDate(dateRange.end)}</p>
+                                        )}
                                     </div>
                                 </div>
                             </div>

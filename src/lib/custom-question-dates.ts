@@ -15,15 +15,6 @@ export const isValidCustomQuestionDate = (value: string) => {
   );
 };
 
-export const formatCustomQuestionDateForDisplay = (value: string) => {
-  if (!isValidCustomQuestionDate(value)) {
-    return value;
-  }
-
-  const [year, month, day] = value.split('-');
-  return `${day}/${month}/${year}`;
-};
-
 const getDatePartsInTimeZone = (date: Date, timeZone: string) => {
   const options = {
     timeZone,

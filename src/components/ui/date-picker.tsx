@@ -75,6 +75,7 @@ function DatePicker({
         const parsed = parse(value, "yyyy-MM-dd", new Date())
         return isValid(parsed) ? parsed : undefined
     }, [value])
+    const displayDate = dateValue ? format(dateValue, "d MMMM yyyy") : placeholder
 
     // Calculate effective minDate
     const effectiveMinDate = React.useMemo(() => {
@@ -119,7 +120,7 @@ function DatePicker({
                     id={id}
                     variant="outline"
                     disabled={disabled}
-                    title={dateValue ? format(dateValue, "PPP") : placeholder}
+                    title={displayDate}
                     className={cn(
                         "h-11 w-full min-w-0 justify-start overflow-hidden text-left font-normal",
                         !dateValue && "text-muted-foreground",
@@ -128,8 +129,8 @@ function DatePicker({
                     )}
                 >
                     <CalendarIcon className="mr-2 h-4 w-4 shrink-0" />
-                    <span className="min-w-0 truncate">
-                        {dateValue ? format(dateValue, "PPP") : placeholder}
+                    <span className={cn("min-w-0", dateValue ? "whitespace-normal leading-tight" : "truncate")}>
+                        {displayDate}
                     </span>
                 </Button>
             </PopoverTrigger>

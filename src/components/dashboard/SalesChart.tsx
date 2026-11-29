@@ -45,7 +45,7 @@ export function SalesChart({ data, currency }: SalesChartProps) {
         return orderedData.map((week, index) => {
             const date = new Date(week.weekStart);
             const weekLabel = `W${index + 1}`;
-            const dateLabel = date.toLocaleDateString('en-GB', { month: 'short', day: 'numeric' });
+            const dateLabel = date.toLocaleDateString('en-GB', { month: 'long', day: 'numeric', timeZone: 'UTC' });
 
             return {
                 week: weekLabel,

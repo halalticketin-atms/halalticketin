@@ -303,7 +303,7 @@ function InviteCard({
                     <span>•</span>
                     <span className="flex items-center gap-1">
                         <Clock className="h-3 w-3" />
-                        Expires {new Date(invite.expiresAt).toLocaleDateString()}
+                        Expires {new Date(invite.expiresAt).toLocaleDateString('en-GB', { dateStyle: 'long' })}
                     </span>
                 </div>
             </div>

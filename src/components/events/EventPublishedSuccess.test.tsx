@@ -62,5 +62,6 @@ describe('EventPublishedSuccess', () => {
 
     expect(html).toContain('Congratulations!');
     expect(html).toContain('Your event is now live.');
+    expect(html).toContain('1 May 2026');
   });
 });

@@ -14,6 +14,7 @@ import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
+import { formatCalendarDate } from '@/lib/display-date';
 
 // -----------------------------------------------------------------------------
 // Types
@@ -280,7 +281,7 @@ export function EventPublishedSuccess({
 
     // Format date/time
     const dateTimeDisplay = useMemo(() => {
-        const parts = [eventDate, eventTime].filter(Boolean);
+        const parts = [eventDate ? formatCalendarDate(eventDate) : null, eventTime].filter(Boolean);
         return parts.length > 0 ? parts.join(' • ') : null;
     }, [eventDate, eventTime]);
 

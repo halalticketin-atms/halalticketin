@@ -1,12 +1,12 @@
 const DEFAULT_TIMEZONE = 'UTC';
 
-const getSafeTimeZone = (timeZone?: string) => {
+export const getSafeTimeZone = (timeZone?: string | null) => {
     if (!timeZone) {
         return DEFAULT_TIMEZONE;
     }
 
     try {
-        Intl.DateTimeFormat('en-US', { timeZone }).format(new Date());
+        new Intl.DateTimeFormat('en-GB', { timeZone });
         return timeZone;
     } catch {
         return DEFAULT_TIMEZONE;

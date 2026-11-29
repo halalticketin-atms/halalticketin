@@ -26,6 +26,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useAuth } from '@/context/auth-context';
 import { useOrganizers } from '@/context/organizer-context';
 import { useOrganizerEvents, type DashboardEvent } from '@/hooks/useOrganizerEvents';
+import { getSafeTimeZone } from '@/lib/timezone';
 import { uploadAvatar, fileToDataUrl } from '@/lib/upload-api';
 import { getFavoriteEvents, type FavoriteEvent } from '@/lib/favorites-api';
 import { getFollowedOrganizers, type FollowedOrganizer } from '@/lib/follows-api';
@@ -175,8 +176,9 @@ export default function ProfilePage() {
         title: event.title ?? 'Untitled Event',
         date: event.startDatetime ? new Date(event.startDatetime).toLocaleDateString('en-GB', {
             day: 'numeric',
-            month: 'short',
-            year: 'numeric'
+            month: 'long',
+            year: 'numeric',
+            timeZone: getSafeTimeZone(event.timezone),
         }) : 'TBD',
         image: event.bannerImageUrl
     });
@@ -188,8 +190,9 @@ export default function ProfilePage() {
         title: event.title ?? 'Untitled Event',
         date: event.startDatetime ? new Date(event.startDatetime).toLocaleDateString('en-GB', {
             day: 'numeric',
-            month: 'short',
-            year: 'numeric'
+            month: 'long',
+            year: 'numeric',
+            timeZone: getSafeTimeZone(event.timezone),
         }) : 'TBD',
         image: event.bannerImageUrl
     });

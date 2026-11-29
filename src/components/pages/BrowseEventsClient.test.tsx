@@ -11,7 +11,7 @@ import BrowseEventsClient, { formatEventForDisplay } from './BrowseEventsClient'
 
 const event = {
     id: 'catalogue-test', slug: 'community-gathering', title: 'Community Gathering',
-    startDatetime: '2099-11-01T00:30:00Z', city: 'Dublin', category: 'Community',
+    startDatetime: '2099-09-30T23:30:00Z', timezone: 'Europe/Dublin', city: 'Dublin', category: 'Community',
     organizerName: 'Community', bannerImageUrl: '/logos/ht-favicon-512.png',
 } as PublicEventRecord;
 
@@ -34,15 +34,20 @@ describe('initial catalogue rendering', () => {
         expect(html).toContain('value="no-match"');
     });
 
-    it('uses stable UTC through first hydration and preserves the browser-local date afterwards', () => {
+    it('shows the event date and time across time zones, including at a month boundary', () => {
         vi.stubEnv('TZ', 'UTC');
-        const server = formatEventForDisplay(event, false);
+        const server = formatEventForDisplay(event);
         vi.stubEnv('TZ', 'America/Los_Angeles');
-        const firstClient = formatEventForDisplay(event, false);
-        const hydrated = formatEventForDisplay(event);
-        expect(firstClient.date).toBe(server.date);
-        expect(firstClient.time).toBe(server.time);
-        expect(hydrated.date).not.toBe(server.date);
-        expect(hydrated.time).not.toBe(server.time);
+        const client = formatEventForDisplay(event);
+        expect(server.date).toContain('1 October');
+        expect(server.time).toBe('00:30');
+        expect(client.date).toBe(server.date);
+        expect(client.time).toBe(server.time);
+    });
+
+    it('uses UTC if the event time zone is invalid', () => {
+        const result = formatEventForDisplay({ ...event, timezone: 'invalid' });
+        expect(result.date).toContain('30 September');
+        expect(result.time).toBe('23:30');
     });
 });

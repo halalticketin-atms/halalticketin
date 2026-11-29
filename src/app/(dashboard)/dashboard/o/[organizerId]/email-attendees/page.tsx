@@ -40,6 +40,7 @@ import {
 } from '@/components/ui/sheet';
 import { useOrganizerFromParams } from '@/hooks/useOrganizerFromParams';
 import { useOrganizerEvents, type DashboardEvent, type DashboardEventStatus } from '@/hooks/useOrganizerEvents';
+import { getSafeTimeZone } from '@/lib/timezone';
 import { buildDashboardPath } from '@/lib/organizer-path';
 import { cn } from '@/lib/utils';
 import { api } from '@/lib/api';
@@ -152,8 +153,9 @@ const formatEventDate = (event: DashboardEvent) => {
     const start = new Date(event.startDatetime);
     return start.toLocaleDateString('en-GB', {
         day: 'numeric',
-        month: 'short',
+        month: 'long',
         year: 'numeric',
+        timeZone: getSafeTimeZone(event.timezone),
     });
 };
 
@@ -183,7 +185,7 @@ const historyAudienceLabels: Record<EmailHistorySummary['audience'], string> = {
 const formatHistoryDate = (value: string) =>
     new Date(value).toLocaleString('en-GB', {
         day: 'numeric',
-        month: 'short',
+        month: 'long',
         year: 'numeric',
         hour: '2-digit',
         minute: '2-digit',
@@ -196,7 +198,8 @@ const buildSubject = (event: DashboardEvent | null) => {
     const date = event.startDatetime
         ? new Date(event.startDatetime).toLocaleDateString('en-GB', {
             day: 'numeric',
-            month: 'short',
+            month: 'long',
+            timeZone: getSafeTimeZone(event.timezone),
         })
         : null;
     const title = event.title ?? 'your event';

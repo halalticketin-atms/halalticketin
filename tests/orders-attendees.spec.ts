@@ -488,7 +488,7 @@ test('attendees view keeps answers scoped to the selected event', async ({ page 
   if ((page.viewportSize()?.width ?? 0) >= 768) {
     await expect(page.locator('th').filter({ hasText: 'Date of birth' })).toBeVisible();
     await expect(page.locator('th').filter({ hasText: 'Dietary requirements' })).toBeVisible();
-    await expect(visibleText('12/04/1997')).toBeVisible();
+    await expect(visibleText('12 April 1997')).toBeVisible();
     await expect(visibleText('Vegetarian')).toBeVisible();
     await expect(page.locator('th').filter({ hasText: 'Accessibility needs' })).toHaveCount(0);
   }
@@ -503,7 +503,7 @@ test('order details exposes ticket-level registration answers', async ({ page })
 
   await page.getByRole('tab', { name: 'Answers' }).click();
   await expect(page.getByText('Date of birth')).toBeVisible();
-  await expect(page.getByText('12/04/1997')).toBeVisible();
+  await expect(page.getByText('12 April 1997')).toBeVisible();
   await expect(page.getByText('Dietary requirements')).toBeVisible();
   await expect(page.getByText('Vegetarian')).toBeVisible();
 });
@@ -643,5 +643,7 @@ test('attendees view exposes the attendee CSV export flow', async ({ page }) => 
   await page.getByRole('menuitem', { name: 'Attendee List' }).click();
 
   await expect(page.getByRole('dialog', { name: 'Export Attendee List' })).toBeVisible();
+  await page.getByLabel('From', { exact: true }).fill('2026-04-12');
+  await expect(page.getByText('12 April 2026', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Export CSV' })).toBeVisible();
 });

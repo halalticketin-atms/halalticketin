@@ -169,6 +169,7 @@ test('mobile event summary keeps its stacked layout without horizontal overflow'
   await page.getByRole('heading', { name: 'Summer Community Gathering' }).waitFor();
 
   const card = page.getByTestId('event-performance-card');
+  await expect(card.getByText(/30 August 2026.*17:30 (?:UTC|GMT)/)).toBeVisible();
   const [posterBox, detailsBox] = await Promise.all([
     card.getByTestId('event-performance-poster').boundingBox(),
     card.getByTestId('event-performance-details').boundingBox(),

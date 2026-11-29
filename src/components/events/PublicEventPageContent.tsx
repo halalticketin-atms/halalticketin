@@ -61,6 +61,8 @@ import { useExchangeRates } from '@/hooks/useExchangeRates';
 import { LIMITS_GBP, MAX_PER_ORDER, PROMO_CODE_MAX_LENGTH, PROMO_CODE_MIN_LENGTH, roundCurrencyLimit } from '@/lib/input-limits';
 import { useOptionalAuth } from '@/context/auth-context';
 import { differenceInYears } from 'date-fns';
+import { formatCalendarDate } from '@/lib/display-date';
+import { getSafeTimeZone } from '@/lib/timezone';
 import { cn } from '@/lib/utils';
 import styles from './PublicEventPageContent.module.css';
 import { LazyEventLocationMap } from './LazyEventLocationMap';
@@ -2375,21 +2377,16 @@ function PublicEventPageBody({
             return { date: 'Date TBD', time: '', endTime: '' };
         }
         const start = new Date(startDatetime);
+        if (Number.isNaN(start.getTime())) {
+            return { date: 'Date TBD', time: '', endTime: '' };
+        }
         const parsedEnd = endDatetime ? new Date(endDatetime) : null;
         const end = parsedEnd && !Number.isNaN(parsedEnd.getTime()) ? parsedEnd : null;
+        const timeZone = getSafeTimeZone(event?.timezone);
         const formatInEventTimeZone = (
             value: Date,
             options: Intl.DateTimeFormatOptions,
-        ) => {
-            try {
-                return new Intl.DateTimeFormat('en-GB', {
-                    ...options,
-                    timeZone: event?.timezone || undefined,
-                }).format(value);
-            } catch {
-                return new Intl.DateTimeFormat('en-GB', options).format(value);
-            }
-        };
+        ) => new Intl.DateTimeFormat('en-GB', { ...options, timeZone }).format(value);
         const dateOptions: Intl.DateTimeFormatOptions = {
             weekday: 'long',
             day: 'numeric',
@@ -3789,20 +3786,27 @@ function PublicEventPageBody({
                                                                             />
                                                                         )}
                                                                         {q.type === 'date' && (
-                                                                            <Input
-                                                                                type="date"
-                                                                                value={currentTicketAttendee.customAnswers[q.id] || ''}
-                                                                                onChange={(e) => {
-                                                                                    const updated = [...ticketAttendees];
-                                                                                    updated[currentTicketIndex] = {
-                                                                                        ...updated[currentTicketIndex],
-                                                                                        customAnswers: { ...updated[currentTicketIndex].customAnswers, [q.id]: e.target.value }
-                                                                                    };
-                                                                                    setTicketAttendees(updated);
-                                                                                }}
-                                                                                disabled={isProcessing}
-                                                                                className="h-10 bg-muted/30"
-                                                                            />
+                                                                            <>
+                                                                                <Input
+                                                                                    type="date"
+                                                                                    value={currentTicketAttendee.customAnswers[q.id] || ''}
+                                                                                    onChange={(e) => {
+                                                                                        const updated = [...ticketAttendees];
+                                                                                        updated[currentTicketIndex] = {
+                                                                                            ...updated[currentTicketIndex],
+                                                                                            customAnswers: { ...updated[currentTicketIndex].customAnswers, [q.id]: e.target.value }
+                                                                                        };
+                                                                                        setTicketAttendees(updated);
+                                                                                    }}
+                                                                                    disabled={isProcessing}
+                                                                                    className="h-10 bg-muted/30"
+                                                                                />
+                                                                                {currentTicketAttendee.customAnswers[q.id] && (
+                                                                                    <p className="text-xs text-muted-foreground">
+                                                                                        {formatCalendarDate(currentTicketAttendee.customAnswers[q.id])}
+                                                                                    </p>
+                                                                                )}
+                                                                            </>
                                                                         )}
                                                                         {q.type === 'checkbox' && q.options && q.options.length > 0 ? (
                                                                             <div className="space-y-2">

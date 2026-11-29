@@ -168,7 +168,7 @@ const formatTimestamp = (value: string) => {
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return 'Unknown time';
     return new Intl.DateTimeFormat('en-GB', {
-        dateStyle: 'medium',
+        dateStyle: 'long',
         timeStyle: 'short',
     }).format(date);
 };
@@ -189,14 +189,15 @@ const formatRelativeTime = (value: string) => {
     return formatTimestamp(value);
 };
 
-const formatDate = (value: string | null) => {
+const formatDate = (value: string | null, timeZone?: string) => {
     if (!value) return '-';
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return '-';
     return new Intl.DateTimeFormat('en-GB', {
         day: 'numeric',
-        month: 'short',
+        month: 'long',
         year: 'numeric',
+        timeZone,
     }).format(date);
 };
 
@@ -339,6 +340,7 @@ function PlatformTrendsChart({
             name: new Date(bucket.date).toLocaleDateString('en-GB', {
                 month: 'short',
                 day: 'numeric',
+                timeZone: 'UTC',
             }),
         }));
     }, [data]);
@@ -1131,9 +1133,9 @@ function EventsTable() {
                         <td className="px-2 py-3 sm:px-4">
                             <div className="max-w-[150px] sm:max-w-none sm:min-w-[180px]">
                                 <p className="truncate font-medium sm:max-w-[260px]">{event.title}</p>
-                                <p className="truncate text-xs text-muted-foreground">
-                                    {formatDate(event.startDatetime)}
-                                    {event.publishedAt ? ` - Published ${formatDate(event.publishedAt)}` : ''}
+                                <p className="text-xs text-muted-foreground">
+                                    {event.startDatetime ? `${formatDate(event.startDatetime, 'UTC')} UTC` : '-'}
+                                    {event.publishedAt ? ` · Published ${formatDate(event.publishedAt)}` : ''}
                                 </p>
                                 <p className="truncate text-xs text-muted-foreground sm:hidden">
                                     {event.organizer.name}

@@ -12,6 +12,7 @@ import {
   createPageMetadata,
   truncateSeoText,
 } from '@/lib/seo';
+import { getSafeTimeZone } from '@/lib/timezone';
 
 type RouteParams = Promise<{ id: string }>;
 
@@ -24,18 +25,14 @@ function formatEventDate(event: PublicEventRecord) {
     return null;
   }
 
-  try {
-    return new Intl.DateTimeFormat('en-GB', {
-      dateStyle: 'full',
-      timeStyle: 'short',
-      timeZone: event.timezone || undefined,
-    }).format(new Date(event.startDatetime));
-  } catch {
-    return new Intl.DateTimeFormat('en-GB', {
-      dateStyle: 'full',
-      timeStyle: 'short',
-    }).format(new Date(event.startDatetime));
-  }
+  const start = new Date(event.startDatetime);
+  if (Number.isNaN(start.getTime())) return null;
+
+  return start.toLocaleString('en-GB', {
+    dateStyle: 'full',
+    timeStyle: 'short',
+    timeZone: getSafeTimeZone(event.timezone),
+  });
 }
 
 function formatEventLocation(event: PublicEventRecord) {

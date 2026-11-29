@@ -36,6 +36,7 @@ import { fetchEventDetails, listOrganizerEvents, type EventRecord } from '@/lib/
 import { buildDraftFromEventRecord } from '@/lib/ticket-mappers';
 import { getUserFriendlyMessage } from '@/lib/notifications';
 import { cn } from '@/lib/utils';
+import { getSafeTimeZone } from '@/lib/timezone';
 
 // Lazy load the dialog to reduce initial bundle size
 const CreateOrganizerDialog = dynamic(
@@ -307,13 +308,14 @@ function NewEventChooserPageContent() {
     };
   }, [activeOrganizerId, cloneOpen]);
 
-  const formatDraftDate = (value?: string | null) => {
+  const formatDraftDate = (value?: string | null, timeZone?: string) => {
     if (!value) return 'Date TBD';
     const parsed = new Date(value);
     if (Number.isNaN(parsed.getTime())) return 'Date TBD';
-    return parsed.toLocaleString(undefined, {
-      dateStyle: 'medium',
+    return parsed.toLocaleString('en-GB', {
+      dateStyle: 'long',
       timeStyle: 'short',
+      timeZone,
     });
   };
 
@@ -367,7 +369,7 @@ function NewEventChooserPageContent() {
 
       handOffDraft('clone', draft, {
         label: `Cloned · ${event.title ?? 'Untitled event'}`,
-        description: event.startDatetime ? formatDraftDate(event.startDatetime) : undefined,
+        description: event.startDatetime ? formatDraftDate(event.startDatetime, getSafeTimeZone(event.timezone)) : undefined,
         key: event.id,
       });
       setCloneOpen(false);
@@ -387,7 +389,7 @@ function NewEventChooserPageContent() {
       const draft = buildDraftFromEventRecord(response.event, response.tickets);
       handOffDraft('draft', draft, {
         label: `Draft · ${event.title ?? 'Untitled event'}`,
-        description: event.startDatetime ? formatDraftDate(event.startDatetime) : 'Saved draft',
+        description: event.startDatetime ? formatDraftDate(event.startDatetime, getSafeTimeZone(event.timezone)) : 'Saved draft',
         key: event.id,
       });
       setDraftOpen(false);
@@ -499,7 +501,7 @@ function NewEventChooserPageContent() {
                         {event.description?.trim() || 'No description.'}
                       </p>
                       <p className="text-xs text-muted-foreground mt-1">
-                        {formatDraftDate(event.startDatetime)}
+                        {formatDraftDate(event.startDatetime, getSafeTimeZone(event.timezone))}
                       </p>
                     </div>
                     <Button

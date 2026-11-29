@@ -7,6 +7,7 @@ import { useReducedMotion } from 'motion/react';
 import { ChevronLeft, ChevronRight, Calendar, MapPin } from 'lucide-react';
 import { usePublicEvents } from '@/hooks/usePublicEvents';
 import type { PublicEventRecord } from '@/lib/events-api';
+import { getSafeTimeZone } from '@/lib/timezone';
 import styles from './FeaturedEventsCarousel.module.css';
 
 const POSTER_RATIO = 4 / 5;
@@ -23,7 +24,7 @@ function getDateParts(event: PublicEventRecord) {
     hour: 'numeric',
     minute: '2-digit',
     hour12: true,
-    timeZone: event.timezone || undefined,
+    timeZone: getSafeTimeZone(event.timezone),
   }).formatToParts(date);
   const part = (type: Intl.DateTimeFormatPartTypes) => parts.find(item => item.type === type)?.value ?? '';
   return {

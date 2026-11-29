@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo, useEffect, useLayoutEffect, useRef, useEffectEvent, useSyncExternalStore } from 'react';
+import { useState, useMemo, useEffect, useLayoutEffect, useRef, useEffectEvent } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { useSearchParams } from 'next/navigation';
@@ -18,23 +18,20 @@ import { usePublicEvents } from '@/hooks/usePublicEvents';
 import { PublicEventRecord } from '@/lib/events-api';
 import type { PublicEventsSnapshot } from '@/lib/public-events-data';
 import { FavoriteButton } from '@/components/ui/FavoriteButton';
+import { getSafeTimeZone } from '@/lib/timezone';
 
 const categories = ['All', 'Conference', 'Workshop', 'Iftar', 'Sisters', 'Youth', 'Charity', 'Education', 'Other'];
-const subscribeToHydration = () => () => {};
-const clientSnapshot = () => true;
-const serverSnapshot = () => false;
 const useIsomorphicLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect;
 
 /**
  * Transform a public event record into display format.
  */
-export function formatEventForDisplay(event: PublicEventRecord, useLocalTimeZone = true) {
+export function formatEventForDisplay(event: PublicEventRecord) {
     const start = event.startDatetime ? new Date(event.startDatetime) : null;
-    // Match the server during hydration, then retain the existing browser-local display.
-    const timeZone = useLocalTimeZone ? undefined : 'UTC';
+    const timeZone = getSafeTimeZone(event.timezone);
 
     const date = start
-        ? start.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone })
+        ? start.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'long', timeZone })
         : 'Date TBD';
 
     const time = start
@@ -83,7 +80,6 @@ export default function BrowseEventsClient({ initialData }: { initialData: Publi
     const [selectedCategory, setSelectedCategory] = useState('All');
     const searchInputRef = useRef<HTMLInputElement>(null);
     const previousSearchParamsRef = useRef(searchParams);
-    const useLocalTimeZone = useSyncExternalStore(subscribeToHydration, clientSnapshot, serverSnapshot);
 
     // Preserve native typing and clearing before URL effects or provider renders can replace it.
     useIsomorphicLayoutEffect(() => {
@@ -107,8 +103,8 @@ export default function BrowseEventsClient({ initialData }: { initialData: Publi
 
     // Transform API events to display format
     const events = useMemo(() => {
-        return publicEvents.map(event => formatEventForDisplay(event, useLocalTimeZone));
-    }, [publicEvents, useLocalTimeZone]);
+        return publicEvents.map(formatEventForDisplay);
+    }, [publicEvents]);
 
     const filteredEvents = useMemo(() => {
         return events.filter((event) => {

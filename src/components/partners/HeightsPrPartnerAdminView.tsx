@@ -16,7 +16,7 @@ type Props = {
 const formatDate = (value: string) =>
     new Intl.DateTimeFormat('en-GB', {
         day: '2-digit',
-        month: 'short',
+        month: 'long',
         year: 'numeric',
     }).format(new Date(value));
 

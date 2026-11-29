@@ -443,6 +443,7 @@ test.describe('Checkout Journey - Attendee Form', () => {
         await expect(page.getByText('Ticket 1: please enter a valid date for "Date of birth".')).toBeVisible();
 
         await dateInput.fill('1990-07-01');
+        await expect(page.getByText('1 July 1990', { exact: true })).toBeVisible();
         await page.getByRole('button', { name: /continue/i }).click();
 
         await expect(page.getByText('Order Total')).toBeVisible();

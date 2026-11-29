@@ -103,12 +103,14 @@ const formatDate = (dateString: string | null) => {
   if (!dateString) return 'Date TBD';
   try {
     const date = new Date(dateString);
-    return date.toLocaleDateString('en-GB', {
+    return date.toLocaleString('en-GB', {
       day: 'numeric',
-      month: 'short',
+      month: 'long',
       year: 'numeric',
       hour: '2-digit',
       minute: '2-digit',
+      timeZone: 'UTC',
+      timeZoneName: 'short',
     });
   } catch {
     return 'Date TBD';
@@ -231,7 +233,7 @@ export function EventPerformanceCards({ events, organizerId }: EventPerformanceC
                       <div className="flex flex-col sm:flex-row sm:flex-wrap gap-1 sm:gap-x-4 sm:gap-y-1 text-sm text-muted-foreground">
                         <div className="flex items-center gap-1.5 min-w-0">
                           <Calendar className="h-4 w-4 flex-shrink-0" />
-                          <span className="truncate">{formatDate(event.startDatetime)}</span>
+                          <span>{formatDate(event.startDatetime)}</span>
                         </div>
                         <div className="flex items-center gap-1.5 min-w-0">
                           <MapPin className="h-4 w-4 flex-shrink-0" />

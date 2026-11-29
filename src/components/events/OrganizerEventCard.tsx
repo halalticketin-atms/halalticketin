@@ -7,15 +7,17 @@ import { Calendar, Globe, MapPin } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/card';
 import type { PublicOrganizerEvent } from '@/lib/organizers-api';
 import { toast } from '@/lib/notifications';
+import { getSafeTimeZone } from '@/lib/timezone';
 
-function formatEventDate(dateString: string | null): string {
-  if (!dateString) return 'Date TBD';
+function formatEventDate(event: PublicOrganizerEvent): string {
+  if (!event.startDatetime) return 'Date TBD';
 
-  return new Date(dateString).toLocaleDateString('en-GB', {
+  return new Date(event.startDatetime).toLocaleDateString('en-GB', {
     weekday: 'short',
     day: 'numeric',
-    month: 'short',
+    month: 'long',
     year: 'numeric',
+    timeZone: getSafeTimeZone(event.timezone),
   });
 }
 
@@ -85,7 +87,7 @@ export function OrganizerEventCard({
         <div className="mt-3 space-y-1.5">
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
             <Calendar className="h-4 w-4 text-primary" />
-            <span>{formatEventDate(event.startDatetime)}</span>
+            <span>{formatEventDate(event)}</span>
           </div>
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
             {event.locationType === 'online' ? (

@@ -1,5 +1,7 @@
 'use client';
 
+import { getSafeTimeZone } from '@/lib/timezone';
+
 import { useCallback, useState, useEffect } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
@@ -97,15 +99,18 @@ function formatEventDateTime(event: DashboardEvent): { date: string; time: strin
   }
 
   const start = new Date(event.startDatetime);
+  const timeZone = getSafeTimeZone(event.timezone);
   const date = start.toLocaleDateString('en-GB', {
     weekday: 'short',
     day: 'numeric',
-    month: 'short',
+    month: 'long',
     year: 'numeric',
+    timeZone,
   });
   const time = start.toLocaleTimeString('en-GB', {
     hour: '2-digit',
     minute: '2-digit',
+    timeZone,
   });
 
   return { date, time };
@@ -313,10 +318,10 @@ function EventCard({
 
           {/* Event Details */}
           <div className="space-y-1 pt-2 text-xs text-muted-foreground">
-            <div className="flex items-center gap-1.5">
-              <Calendar className="h-3 w-3 shrink-0 text-primary/70" />
-              <span className="truncate sm:hidden">{date}</span>
-              <span className="hidden truncate sm:inline">
+            <div className="flex items-start gap-1.5">
+              <Calendar className="mt-0.5 h-3 w-3 shrink-0 text-primary/70" />
+              <span className="min-w-0 sm:hidden">{date}</span>
+              <span className="hidden min-w-0 sm:inline">
                 {date}
                 {time && ` at ${time}`}
               </span>

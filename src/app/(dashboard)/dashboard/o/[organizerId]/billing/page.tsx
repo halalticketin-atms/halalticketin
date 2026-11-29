@@ -38,7 +38,7 @@ export default function BillingPage() {
     const formatDate = (dateString: string) => {
         return new Intl.DateTimeFormat('en-GB', {
             day: 'numeric',
-            month: 'short',
+            month: 'long',
             year: 'numeric',
         }).format(new Date(dateString));
     };

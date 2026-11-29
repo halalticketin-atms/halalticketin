@@ -75,6 +75,7 @@ test.describe('Mobile success pages', () => {
     );
 
     await expect(page.getByRole('heading', { name: 'Updated!' })).toBeVisible();
+    await expect(page.getByText(/16 April 2026/)).toBeVisible();
     await expect(page.getByText(/Share your event/i)).toBeVisible();
 
     const overflow = await getOverflowInfo(page);

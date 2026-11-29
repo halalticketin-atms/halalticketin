@@ -12,6 +12,7 @@ import { Label } from '@/components/ui/label';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Textarea } from '@/components/ui/textarea';
 import { getUserFriendlyMessage } from '@/lib/notifications';
+import { formatCalendarDate } from '@/lib/display-date';
 import {
     createSponsorshipRequest,
     fetchSponsorshipRequests,
@@ -42,10 +43,8 @@ const formLabel = 'block text-sm font-medium leading-5 text-foreground';
 const requiredMark = <span aria-hidden="true" className="font-semibold text-cyan-700 dark:text-cyan-300"> *</span>;
 
 const formatWhen = (iso: string) =>
-    new Date(iso).toLocaleString('en-IE', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    new Date(iso).toLocaleString('en-IE', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
-const formatDate = (isoDate: string) =>
-    new Date(`${isoDate}T00:00:00`).toLocaleDateString('en-IE', { day: 'numeric', month: 'short', year: 'numeric' });
 
 interface SponsorshipPanelProps {
     /** Where requests are sent and listed; null while the organiser is not known yet. */
@@ -391,6 +390,9 @@ function RequestForm({
                 max={opts.type === 'number' ? 1_000_000 : undefined}
                 className="h-11 w-full min-w-0 bg-background placeholder:text-muted-foreground [&::-webkit-date-and-time-value]:text-left"
             />
+            {opts.type === 'date' && form[key] && (
+                <p className="text-xs text-muted-foreground">{formatCalendarDate(form[key])}</p>
+            )}
         </div>
     );
 
@@ -581,7 +583,7 @@ function RequestDetails({ request }: { request: SponsorshipRequestRecord }) {
         ['Email', d.email],
         ['WhatsApp', d.whatsapp || '—'],
         ['Event', d.eventTitle || '—'],
-        ['Date', d.eventDate ? formatDate(d.eventDate) : '—'],
+        ['Date', d.eventDate ? formatCalendarDate(d.eventDate) : '—'],
         ['Location', [d.city, d.country].filter(Boolean).join(', ') || '—'],
         ...(d.eventDetails ? [['Event details', d.eventDetails] as [string, string]] : []),
         ['Expected attendance', d.expectedAttendance ? String(d.expectedAttendance) : '—'],
