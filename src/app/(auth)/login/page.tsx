@@ -280,12 +280,13 @@ function LoginContent() {
                                     <h1 className="text-3xl font-display font-bold">
                                         <span className="bg-gradient-to-r from-slate-800 via-slate-700 to-slate-600 dark:from-white dark:to-slate-300 bg-clip-text text-transparent">Salaam </span>
                                         {shouldAnimateWave ? (
+                                            // Rotate a plain layer: rotating the gradient-clipped text itself repaints every frame and flickers.
                                             <m.span
-                                                className="inline-block bg-gradient-to-r from-[var(--brand-cyan)] to-[var(--brand-teal)] bg-clip-text text-transparent"
+                                                className="inline-block origin-[70%_70%] will-change-transform"
                                                 animate={{ rotate: [0, 14, -8, 14, -4, 10, 0] }}
                                                 transition={{ duration: 1.5, repeat: Infinity, repeatDelay: 2 }}
                                             >
-                                                👋
+                                                <span className="inline-block bg-gradient-to-r from-[var(--brand-cyan)] to-[var(--brand-teal)] bg-clip-text text-transparent">👋</span>
                                             </m.span>
                                         ) : (
                                             <span className="inline-block bg-gradient-to-r from-[var(--brand-cyan)] to-[var(--brand-teal)] bg-clip-text text-transparent">👋</span>
