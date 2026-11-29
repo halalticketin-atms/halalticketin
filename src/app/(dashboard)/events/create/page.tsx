@@ -31,6 +31,7 @@ import {
     ChevronDown,
     Settings2,
     Code,
+    Handshake,
     FileText,
     Info,
 } from 'lucide-react';
@@ -65,6 +66,9 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { LocationAutocomplete } from '@/components/events/LocationAutocomplete';
 import { MainStepTabs, MainStepSidebar, SectionNavSidebar, SectionNavChips } from '@/components/events/wizard';
 import { EmbedCheckoutSnippet } from '@/components/events/EmbedCheckoutSnippet';
+import { SponsorshipStep } from '@/components/events/sponsorship/SponsorshipStep';
+import { buildSponsorshipPrefill } from '@/lib/sponsorship-form';
+import type { SponsorshipRequestRecord } from '@/lib/sponsorship-api';
 import { AiDraftReviewPanel } from '@/components/events/AiDraftReviewPanel';
 import { CustomQuestionLibraryDialog } from '@/components/events/CustomQuestionLibraryDialog';
 import { CustomQuestionRow, QUESTION_ACCENTS } from '@/components/events/CustomQuestionRow';
@@ -154,6 +158,7 @@ type MainStepConfig = {
     description: string;
     icon: typeof FileText;
     subSteps: SubStepConfig[];
+    accent?: 'gold';
 };
 
 export const mainSteps: MainStepConfig[] = [
@@ -204,6 +209,16 @@ export const mainSteps: MainStepConfig[] = [
     },
     {
         id: 5,
+        title: 'Sponsorship',
+        description: 'Partner sponsorship',
+        icon: Handshake,
+        subSteps: [
+            { id: 'sponsorship', label: 'Sponsorship' },
+        ],
+        accent: 'gold',
+    },
+    {
+        id: 6,
         title: 'Embed',
         description: 'Website integration',
         icon: Code,
@@ -212,6 +227,14 @@ export const mainSteps: MainStepConfig[] = [
         ],
     },
 ];
+
+/**
+ * Resolves the step to open from a saved draft. The saved section wins over the saved number so drafts
+ * saved before steps were renumbered (Embed moved from 5 to 6) reopen on the right step.
+ */
+export const resolveDraftStep = (draft?: Pick<DraftEventInitial, 'currentStep' | 'currentSubStep'>) =>
+    mainSteps.find((step) => step.subSteps.some((sub) => sub.id === draft?.currentSubStep))?.id
+    ?? draft?.currentStep;
 
 // Legacy steps array for backwards compatibility with existing logic
 export const steps = mainSteps.map(step => ({
@@ -694,7 +717,11 @@ const isStepComplete = (
             return true;
 
         case 5:
-            // Step 5 (Embed): No required fields
+            // Step 5 (Sponsorship): optional
+            return true;
+
+        case 6:
+            // Step 6 (Embed): No required fields
             return true;
 
         default:
@@ -829,6 +856,7 @@ export function EventWizard({
     persistedWaitlistEnabled,
     persistedCurrency,
     serverUpdatedAt,
+    eventOrganizerId,
 }: {
     mode?: 'create' | 'edit';
     initialDraft?: DraftEventInitial;
@@ -845,6 +873,8 @@ export function EventWizard({
     persistedWaitlistEnabled?: boolean;
     persistedCurrency?: string;
     serverUpdatedAt?: string | null;
+    /** The event's own organiser when editing; the active dashboard organiser may differ. */
+    eventOrganizerId?: string;
 }) {
     const {
         currentStep,
@@ -866,7 +896,7 @@ export function EventWizard({
         removePromoCode: removePromoCodeBase,
         nextStep,
         progressPercentage,
-    } = useEventDraft(initialDraft, steps.length);
+    } = useEventDraft(initialDraft && { ...initialDraft, currentStep: resolveDraftStep(initialDraft) }, steps.length);
 
     // In-page section navigation state (former sub-steps are now anchored sections)
     const [activeSection, setActiveSection] = useState<string>(
@@ -893,6 +923,7 @@ export function EventWizard({
             isCurrent: step.id === currentStep,
             isComplete: step.id < currentStep && isStepComplete(step.id, formData, tickets, persistedLocation),
             hasWarning: false,
+            accent: step.accent,
         })),
         [currentStep, formData, persistedLocation, tickets]
     );
@@ -950,6 +981,25 @@ export function EventWizard({
     const { user, isLoading: authLoading } = useAuth();
     const { activeOrganizerId, organizers, isLoading: organizersLoading } = useOrganizers();
     const currentOrganizer = organizers.find(o => o.id === activeOrganizerId);
+    const eventOrganizer = eventOrganizerId ? organizers.find(o => o.id === eventOrganizerId) : currentOrganizer;
+    const sponsorshipPrefill = useMemo(
+        () => buildSponsorshipPrefill({
+            userName: user?.name,
+            userEmail: user?.email,
+            organiserName: eventOrganizer?.name,
+            eventTitle: formData.title,
+            eventDate: formData.date,
+            city: formData.city,
+            country: formData.country,
+            totalCapacity: formData.totalCapacity,
+        }),
+        [eventOrganizer?.name, formData.city, formData.country, formData.date, formData.title, formData.totalCapacity, user?.email, user?.name],
+    );
+    // The dashboard list link only for organisers this user manages (event-only collaborators cannot open it).
+    const sponsorshipListOrganizerId = eventOrganizer && eventOrganizer.role !== 'check_in' ? eventOrganizer.id : null;
+    // Requests sent from this wizard, kept here so they still show after leaving the step. A first save reloads
+    // the editor, so requests sent before it are reached through the step's link to the dashboard list.
+    const [sponsorshipSent, setSponsorshipSent] = useState<{ organizerId: string; request: SponsorshipRequestRecord }[]>([]);
     const { rates, isLoading: isLoadingRates } = useExchangeRates();
     const appliedBannerRef = useRef<string | null>(null);
     const appliedBannerFileRef = useRef<string | null>(null);
@@ -1122,10 +1172,11 @@ export function EventWizard({
             !hasRedirectedRef.current
         ) {
             hasRedirectedRef.current = true;
-            // Use replace to update URL without breaking browser back button
-            router.replace(`/events/${eventId}/edit`);
+            // Use replace to update URL without breaking browser back button.
+            // Carry the step so the organiser stays where they were (e.g. the Sponsorship step).
+            router.replace(`/events/${eventId}/edit${currentStep > 1 ? `?step=${currentStep}` : ''}`);
         }
-    }, [mode, eventId, router]);
+    }, [mode, eventId, router, currentStep]);
 
     const [hasExistingAccessCode, setHasExistingAccessCode] = useState<boolean>(
         initialDraft?.formData?.accessCodeEnabled ?? false,
@@ -2766,9 +2817,6 @@ export function EventWizard({
         previewWindow.document.title = 'Loading preview...';
         previewWindow.document.body.innerHTML = '<p style="font-family: sans-serif; padding: 16px;">Loading preview...</p>';
 
-        // Track if this is a new event being saved for the first time
-        const wasNewEvent = !eventId && mode === 'create';
-
         // Save draft before previewing (silent save)
         const savedEventId = await saveDraft({ silent: true });
         if (savedEventId) {
@@ -2777,17 +2825,13 @@ export function EventWizard({
                 previewWindow.location.href = previewUrl;
             }
 
-            // For new events in create mode, navigate to edit page so if
-            // the component remounts, it fetches the draft from the backend
-            if (wasNewEvent) {
-                router.replace(`/events/${savedEventId}/edit`);
-            }
+            // A first save moves to the edit page via the redirect effect, which keeps the current step.
         } else {
             // If save failed, show error (saveDraft already sets actionError)
             previewWindow.close();
             setActionError('Please save the event before previewing.');
         }
-    }, [eventId, eventStatus, formData, goToStepForErrors, hasExistingAccessCode, mode, persistedLocation, router, saveDraft, tickets]);
+    }, [eventStatus, formData, goToStepForErrors, hasExistingAccessCode, persistedLocation, saveDraft, tickets]);
 
     const isBusy = isSaving || isPublishing || isNavigatingToOrganizerSettings;
     const isPrivate = formData.visibility === 'private';
@@ -5140,8 +5184,35 @@ export function EventWizard({
                                     </motion.div>
                                 )}
 
-                                {/* Step 5: Embed Widget */}
+                                {/* Step 5: Partner sponsorship */}
                                 {currentStep === 5 && (
+                                    <motion.div
+                                        initial={{ opacity: 0, x: 10 }}
+                                        animate={{ opacity: 1, x: 0 }}
+                                        transition={{ duration: 0.2 }}
+                                        className="space-y-10 lg:space-y-12"
+                                    >
+                                        {/* A saved event links requests to it; a new event sends them for the organiser, with no save needed. */}
+                                        <SponsorshipStep
+                                            source={
+                                                eventId
+                                                    ? { kind: 'event', eventId }
+                                                    : activeOrganizerId
+                                                        ? { kind: 'organiser', organizerId: activeOrganizerId, listAll: false }
+                                                        : null
+                                            }
+                                            prefill={sponsorshipPrefill}
+                                            allRequestsHref={sponsorshipListOrganizerId ? buildDashboardPath(sponsorshipListOrganizerId, '/sponsorship') : undefined}
+                                            sentHere={sponsorshipSent.filter((s) => s.organizerId === activeOrganizerId).map((s) => s.request)}
+                                            onSent={(request) => {
+                                                if (activeOrganizerId) setSponsorshipSent((prev) => [...prev, { organizerId: activeOrganizerId, request }]);
+                                            }}
+                                        />
+                                    </motion.div>
+                                )}
+
+                                {/* Step 6: Embed Widget */}
+                                {currentStep === 6 && (
                                     <motion.div
                                         initial={{ opacity: 0, x: 10 }}
                                         animate={{ opacity: 1, x: 0 }}
@@ -5167,6 +5238,7 @@ export function EventWizard({
                                     onClick={handleBack}
                                     disabled={currentStep === 1}
                                     className="gap-2"
+                                    aria-label="Back"
                                 >
                                     <ChevronLeft className="h-4 w-4" />
                                     <span className="hidden sm:inline">Back</span>

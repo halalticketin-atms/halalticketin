@@ -12,7 +12,15 @@ export interface MainStep {
     isComplete: boolean;
     isCurrent: boolean;
     hasWarning?: boolean;
+    /** Gold highlight for the optional partner sponsorship step. */
+    accent?: 'gold';
 }
+
+// One flat gold fill at 15% with a soft top shine and a slow glint (see .gold-glint in globals.css).
+const GOLD_FILL = 'bg-[#D4AF37]/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.7)]';
+const GOLD_CURRENT = `gold-glint ${GOLD_FILL} text-[#5E4510] ring-1 ring-inset ring-[#D4AF37]/50`;
+const GOLD_IDLE = `gold-glint ${GOLD_FILL} text-[#7A5C1A] hover:bg-[#D4AF37]/20`;
+const GOLD_ICON_IDLE = 'bg-white/60';
 
 interface MainStepTabsProps {
     steps: MainStep[];
@@ -31,23 +39,28 @@ export function MainStepTabs({ steps, onStepClick, className }: MainStepTabsProp
                         <button
                             key={step.id}
                             aria-label={step.title}
+                            aria-current={step.isCurrent ? 'step' : undefined}
                             onClick={() => onStepClick(step.id)}
                             className={cn(
                                 'group relative flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium transition-all',
-                                step.isCurrent
-                                    ? 'bg-primary text-primary-foreground shadow-md'
-                                    : step.isComplete
-                                        ? 'text-primary hover:bg-primary/10'
-                                        : 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
+                                step.accent === 'gold'
+                                    ? step.isCurrent ? GOLD_CURRENT : GOLD_IDLE
+                                    : step.isCurrent
+                                        ? 'bg-primary text-primary-foreground shadow-md'
+                                        : step.isComplete
+                                            ? 'text-primary hover:bg-primary/10'
+                                            : 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
                             )}
                         >
                             <span className={cn(
                                 'flex h-6 w-6 items-center justify-center rounded-full text-xs',
-                                step.isCurrent
-                                    ? 'bg-primary-foreground/20'
-                                    : step.isComplete
-                                        ? 'bg-primary/20'
-                                        : 'bg-muted'
+                                step.accent === 'gold'
+                                    ? GOLD_ICON_IDLE
+                                    : step.isCurrent
+                                        ? 'bg-primary-foreground/20'
+                                        : step.isComplete
+                                            ? 'bg-primary/20'
+                                            : 'bg-muted'
                             )}>
                                 {step.isComplete && !step.isCurrent ? (
                                     <Check className="h-3.5 w-3.5" />
@@ -61,7 +74,10 @@ export function MainStepTabs({ steps, onStepClick, className }: MainStepTabsProp
                             {step.isCurrent && (
                                 <motion.div
                                     layoutId="activeMainStep"
-                                    className="absolute inset-0 rounded-lg bg-primary -z-10"
+                                    className={cn(
+                                        'absolute inset-0 rounded-lg -z-10',
+                                        step.accent === 'gold' ? 'bg-transparent' : 'bg-primary',
+                                    )}
                                     transition={{ type: 'spring', bounce: 0.2, duration: 0.4 }}
                                 />
                             )}
@@ -78,13 +94,16 @@ export function MainStepTabs({ steps, onStepClick, className }: MainStepTabsProp
                         <button
                             key={step.id}
                             aria-label={step.title}
+                            aria-current={step.isCurrent ? 'step' : undefined}
                             onClick={() => onStepClick(step.id)}
                             className="flex flex-col items-center gap-1"
                         >
                             <div
                                 className={cn(
                                     'flex h-9 w-9 items-center justify-center rounded-full text-sm transition-all',
-                                    step.isCurrent
+                                    step.accent === 'gold'
+                                        ? step.isCurrent ? GOLD_CURRENT : GOLD_IDLE
+                                        : step.isCurrent
                                         ? 'bg-primary text-primary-foreground shadow-md'
                                         : step.isComplete
                                             ? 'bg-primary/20 text-primary'
@@ -101,7 +120,7 @@ export function MainStepTabs({ steps, onStepClick, className }: MainStepTabsProp
                             </div>
                             <span className={cn(
                                 'text-[10px] font-medium',
-                                step.isCurrent ? 'text-primary' : 'text-muted-foreground'
+                                step.accent === 'gold' ? 'text-[#7A5C1A]' : step.isCurrent ? 'text-primary' : 'text-muted-foreground'
                             )}>
                                 {step.title.split(' ')[0]}
                             </span>
@@ -131,10 +150,13 @@ export function MainStepSidebar({ steps, onStepClick, className }: MainStepTabsP
                         <button
                             key={step.id}
                             aria-label={step.title}
+                            aria-current={step.isCurrent ? 'step' : undefined}
                             onClick={() => onStepClick(step.id)}
                             className={cn(
                                 'flex w-full flex-col items-center gap-1.5 rounded-lg px-2 py-2.5 text-center text-xs font-medium transition-colors xl:py-3',
-                                step.isCurrent
+                                step.accent === 'gold'
+                                    ? step.isCurrent ? GOLD_CURRENT : GOLD_IDLE
+                                    : step.isCurrent
                                     ? 'bg-primary text-primary-foreground shadow-sm'
                                     : step.isComplete
                                         ? 'text-primary hover:bg-primary/10'
@@ -143,7 +165,9 @@ export function MainStepSidebar({ steps, onStepClick, className }: MainStepTabsP
                         >
                             <span className={cn(
                                 'flex h-8 w-8 items-center justify-center rounded-full',
-                                step.isCurrent
+                                step.accent === 'gold'
+                                    ? GOLD_ICON_IDLE
+                                    : step.isCurrent
                                     ? 'bg-primary-foreground/20'
                                     : step.isComplete
                                         ? 'bg-primary/15'

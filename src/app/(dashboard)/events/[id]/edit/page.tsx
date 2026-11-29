@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { EventWizard } from '@/app/(dashboard)/events/create/page';
+import { EventWizard, mainSteps } from '@/app/(dashboard)/events/create/page';
 import { useOrganizers } from '@/context/organizer-context';
 import { buildDashboardPath } from '@/lib/organizer-path';
 import { fetchEventDetails, fetchEventPromoCodes } from '@/lib/events-api';
@@ -29,6 +29,7 @@ export default function EditEventPage() {
 
     const [initialDraft, setInitialDraft] = useState<DraftEventInitial | null>(null);
     const [serverDraft, setServerDraft] = useState<DraftEventInitial | null>(null);
+    const [eventOrganizerId, setEventOrganizerId] = useState<string | undefined>(undefined);
     const [serverUpdatedAt, setServerUpdatedAt] = useState<string | null>(null);
     const [hasRecoveredDraft, setHasRecoveredDraft] = useState(false);
     const [wizardKey, setWizardKey] = useState(0);
@@ -77,11 +78,18 @@ export default function EditEventPage() {
                 });
                 setServerDraft(loadedDraft);
                 setServerUpdatedAt(eventResponse.event.updatedAt);
+                setEventOrganizerId(eventResponse.event.organizerId);
                 if (recovery) {
                     setInitialDraft(reconcileRecoveredEventLocation(recovery.draft, loadedDraft));
                     setHasRecoveredDraft(true);
                 } else {
-                    setInitialDraft(loadedDraft);
+                    // `?step=` is set when a new event's first save redirects here, so the organiser keeps their place.
+                    const requestedStep = mainSteps.find(
+                        (step) => String(step.id) === new URLSearchParams(window.location.search).get('step'),
+                    );
+                    setInitialDraft(requestedStep
+                        ? { ...loadedDraft, currentStep: requestedStep.id, currentSubStep: requestedStep.subSteps[0]?.id }
+                        : loadedDraft);
                     setHasRecoveredDraft(false);
                 }
                 setWizardKey((current) => current + 1);
@@ -157,6 +165,7 @@ export default function EditEventPage() {
                     : undefined
             }
             serverUpdatedAt={serverUpdatedAt}
+            eventOrganizerId={eventOrganizerId}
             entryContext={{
                 source: 'draft',
                 label: 'Editing existing event',

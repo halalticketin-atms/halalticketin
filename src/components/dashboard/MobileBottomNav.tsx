@@ -18,6 +18,7 @@ import {
     Mail,
     Wallet,
     Loader2,
+    Handshake,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { buildDashboardPath } from '@/lib/organizer-path';
@@ -29,6 +30,7 @@ import { useScrollVisibility } from '@/hooks/useScrollVisibility';
 interface NavItem {
     title: string;
     href: string;
+    accent?: 'gold';
     icon: React.ElementType;
 }
 
@@ -53,6 +55,7 @@ const moreMenuItems = (organizerId?: string): NavItem[] => {
         { title: 'Check-in', href: `${base}/check-in`, icon: ScanLine },
         { title: 'Email', href: `${base}/email-attendees`, icon: Mail },
         { title: 'Credits', href: `${base}/billing`, icon: Wallet },
+        { title: 'Sponsorship', href: `${base}/sponsorship`, icon: Handshake, accent: 'gold' },
         { title: 'Settings', href: '/settings', icon: Settings },
     ];
 };
@@ -124,7 +127,7 @@ function MobileBottomNavComponent({ organizerId }: MobileBottomNavProps) {
     const [isInteracting, setIsInteracting] = useState(false);
     const { isVisible: isNavVisible } = useScrollVisibility({ isInteracting });
 
-    const mainNavItems = useMemo(() => {
+    const mainNavItems = useMemo((): NavItem[] => {
         if (!role || !organizerId) return [];
         return role === 'check_in'
             ? [{ title: 'Check-in', href: buildDashboardPath(organizerId, '/check-in'), icon: ScanLine }]
@@ -192,7 +195,7 @@ function MobileBottomNavComponent({ organizerId }: MobileBottomNavProps) {
                             touchAction: 'manipulation',
                         }}
                     >
-                        <div className="mx-3 mb-3 bg-white rounded-3xl shadow-2xl overflow-hidden border border-gray-100">
+                        <div className="mx-3 mb-3 flex max-h-[calc(100dvh-1.5rem-env(safe-area-inset-bottom))] flex-col bg-white rounded-3xl shadow-2xl overflow-hidden border border-gray-100">
                             {/* Header */}
                             <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100">
                                 <span className="text-sm font-semibold text-gray-900">Quick Navigation</span>
@@ -205,8 +208,8 @@ function MobileBottomNavComponent({ organizerId }: MobileBottomNavProps) {
                                 </button>
                             </div>
 
-                            {/* Navigation Grid */}
-                            <div className="p-4">
+                            {/* Navigation Grid: scrolls on short screens so the header stays reachable */}
+                            <div className="min-h-0 overflow-y-auto overscroll-contain p-4">
                                 <div className="grid grid-cols-3 gap-2">
                                     {allItems.map((item) => {
                                         const active = isActive(item.href);
@@ -223,17 +226,21 @@ function MobileBottomNavComponent({ organizerId }: MobileBottomNavProps) {
                                                 className={cn(
                                                     'flex flex-col items-center justify-center gap-2 p-4 rounded-2xl',
                                                     'active:scale-95 transition-transform duration-75',
-                                                    active
-                                                        ? 'bg-gradient-to-br from-[var(--brand-mint)] to-[var(--brand-cyan)]/20 text-[var(--brand-teal)]'
-                                                        : 'text-gray-600 active:bg-gray-100'
+                                                    item.accent === 'gold'
+                                                        ? cn('gold-glint bg-[#D4AF37]/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.7)]', active ? 'text-[#5E4510] ring-1 ring-inset ring-[#D4AF37]/50' : 'text-[#7A5C1A]')
+                                                        : active
+                                                            ? 'bg-gradient-to-br from-[var(--brand-mint)] to-[var(--brand-cyan)]/20 text-[var(--brand-teal)]'
+                                                            : 'text-gray-600 active:bg-gray-100'
                                                 )}
                                                 style={{ touchAction: 'manipulation' }}
                                             >
                                                 <div className={cn(
                                                     'p-2.5 rounded-xl',
-                                                    active
-                                                        ? 'bg-white/80 shadow-sm'
-                                                        : 'bg-gray-100'
+                                                    item.accent === 'gold'
+                                                        ? 'bg-white/60'
+                                                        : active
+                                                            ? 'bg-white/80 shadow-sm'
+                                                            : 'bg-gray-100'
                                                 )}>
                                                     <item.icon className="h-5 w-5" />
                                                 </div>

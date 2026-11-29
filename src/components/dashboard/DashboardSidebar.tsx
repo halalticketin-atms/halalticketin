@@ -15,6 +15,7 @@ import {
     Mail,
     Wallet,
     Lock,
+    Handshake,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { OrganizerSwitcher } from './OrganizerSwitcher';
@@ -35,6 +36,8 @@ interface NavItem {
     icon: React.ElementType;
     // Roles that can access this item (empty = all roles)
     allowedRoles?: OrganizerRole[];
+    // Partner items get the faint gold fill and glint used by the wizard's Sponsorship step.
+    accent?: 'gold';
 }
 
 interface DashboardSidebarProps {
@@ -93,6 +96,13 @@ const buildNavItems = (organizerId?: string): NavItem[] => {
             href: `${base}/billing`,
             icon: Wallet,
             allowedRoles: ['owner', 'co_owner'] // admin, editor, check_in excluded
+        },
+        {
+            title: 'Sponsorship',
+            href: `${base}/sponsorship`,
+            icon: Handshake,
+            allowedRoles: ['owner', 'co_owner', 'admin', 'editor'], // check_in excluded
+            accent: 'gold',
         },
     ];
 };
@@ -162,9 +172,14 @@ export function DashboardSidebar({ organizerId }: DashboardSidebarProps) {
                 href={item.href}
                 className={cn(
                     'flex items-center gap-3 px-4 py-3 rounded-xl transition-all text-sm font-medium',
-                    isActive(item.href)
-                        ? 'bg-primary text-primary-foreground shadow-md shadow-primary/20'
-                        : 'text-muted-foreground hover:text-foreground hover:bg-muted'
+                    item.accent === 'gold'
+                        ? cn(
+                            'gold-glint bg-[#D4AF37]/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.7)]',
+                            isActive(item.href) ? 'text-[#5E4510] ring-1 ring-inset ring-[#D4AF37]/50' : 'text-[#7A5C1A] hover:bg-[#D4AF37]/20',
+                        )
+                        : isActive(item.href)
+                            ? 'bg-primary text-primary-foreground shadow-md shadow-primary/20'
+                            : 'text-muted-foreground hover:text-foreground hover:bg-muted'
                 )}
             >
                 <item.icon className="h-5 w-5 shrink-0" />
