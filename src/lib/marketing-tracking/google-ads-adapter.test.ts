@@ -36,6 +36,21 @@ describe('mapMarketingEventToGoogleAds', () => {
         ).toBeNull();
     });
 
+    it('passes the embedded click on the purchase itself without assigning it to later orders', () => {
+        const purchase = {
+            providerTargets: { googleAds: { conversionId: 'AW-123456789', purchaseConversionLabel: 'abc' } },
+            orderId: 'order_123',
+            googleClickIds: { gclid: 'click', wbraid: 'web', gbraid: 'app' },
+        };
+        expect(mapMarketingEventToGoogleAds('purchase_completed', purchase)?.params).not.toHaveProperty('gclid');
+        const direct = mapMarketingEventToGoogleAds('purchase_completed', { ...purchase, receiptScoped: true })?.params;
+        expect(direct).toHaveProperty('gclid', 'click');
+        expect(direct).not.toHaveProperty('gclgb');
+        expect(mapMarketingEventToGoogleAds('purchase_completed', {
+            ...purchase, receiptScoped: true, googleClickIds: { wbraid: 'web', gbraid: 'app' },
+        })?.params).toHaveProperty('gclgb', 'web.app');
+    });
+
     it('returns null when conversion config is incomplete', () => {
         expect(
             mapMarketingEventToGoogleAds('purchase_completed', {

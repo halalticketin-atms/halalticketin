@@ -92,6 +92,23 @@ describe('ConsentAccountSync', () => {
     expect(write).not.toHaveBeenCalled();
   });
 
+  it('ignores an older in-flight refresh after a second refresh has applied a withdrawal', async () => {
+    const sync = new ConsentAccountSync();
+    const first = createDeferred<AccountConsentRecord>();
+    const applyRemote = vi.fn();
+    const dependencies = { readLocal: () => null, applyRemote, write: vi.fn() };
+    const stale = sync.hydrate('user-1', { ...dependencies, load: () => first.promise });
+
+    await sync.hydrate('user-1', {
+      ...dependencies,
+      load: async () => ({ ...rejectedPreferences, updatedAt: rejectedPreferences.updatedAt! }),
+    });
+    first.resolve({ ...grantedPreferences, updatedAt: grantedPreferences.updatedAt! });
+    await expect(stale).resolves.toBe(false);
+
+    expect(applyRemote).toHaveBeenCalledExactlyOnceWith(rejectedPreferences);
+  });
+
   it('queues a newer rejection after an in-flight cookie-to-account write', async () => {
     const sync = new ConsentAccountSync();
     const firstWrite = createDeferred<void>();

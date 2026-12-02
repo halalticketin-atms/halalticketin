@@ -32,6 +32,11 @@ export interface MarketingEventPayload {
     value?: number | null;
     currency?: string | null;
     numItems?: number | null;
+    suppressDataLayer?: boolean;
+    receiptScoped?: boolean;
+    campaignParams?: Partial<Record<'utm_source' | 'utm_medium' | 'utm_campaign', string>>;
+    googleClickIds?: Partial<Record<'gclid' | 'gbraid' | 'wbraid', string>>;
+    ga4Attribution?: { measurementId: string; clientId: string; sessionId?: string };
     pagePath?: string | null;
     items?: MarketingTicketItem[];
 }

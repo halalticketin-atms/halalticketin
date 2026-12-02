@@ -4,11 +4,12 @@ import Link from 'next/link';
 import { LazyMotion, domAnimation } from 'motion/react';
 import * as m from 'motion/react-m';
 import { Card, CardContent } from '@/components/ui/card';
+import { ManageCookiesButton } from '@/components/privacy/manage-cookies-button';
 import {
   ANALYTICS_TECHNOLOGIES,
-  BROWSER_STORAGE_ITEMS,
   FIRST_PARTY_COOKIES,
   MARKETING_TECHNOLOGIES,
+  SERVER_SIDE_ANALYTICS_TECHNOLOGIES,
   SERVER_SIDE_MARKETING_TECHNOLOGIES,
 } from '@/lib/consent-inventory';
 
@@ -16,16 +17,13 @@ type Section = {
   title: string;
   body: string | string[];
   note?: string;
+  manageCookies?: boolean;
 };
 
 const consentCookie = FIRST_PARTY_COOKIES[0];
 const consentCookieName = consentCookie?.name ?? 'ht_consent';
 const consentCookieRetention = consentCookie?.retention ?? '180 days';
-const effectiveDate = '15 June 2026';
-const browserStorageSummary =
-  BROWSER_STORAGE_ITEMS.length > 0
-    ? `${BROWSER_STORAGE_ITEMS.length} essential browser-storage keys`
-    : 'our essential browser storage keys';
+const effectiveDate = '2 December 2026';
 const optionalTechnologies = [...ANALYTICS_TECHNOLOGIES, ...MARKETING_TECHNOLOGIES];
 const marketingToolsSummary =
   optionalTechnologies.length > 0
@@ -72,7 +70,7 @@ const sections: Section[] = [
       'Meet legal or regulatory obligations.',
       'Provide customer support.',
       'Send marketing communications (only with your consent).',
-      'Measure event page, checkout, and purchase performance for organisers where optional analytics or marketing storage has been accepted.',
+      'Measure event page, checkout and purchase performance for organisers when you allow the relevant optional category. With analytics consent, we can also use campaign labels from the event link to count ticket sales by campaign.',
     ],
   },
   {
@@ -116,16 +114,19 @@ const sections: Section[] = [
   {
     title: '9. Cookies',
     body: [
-      `We directly set a single first-party cookie (${consentCookieName}) to remember whether you opted into analytics and marketing storage. It expires after ${consentCookieRetention}.`,
-      `We also use ${browserStorageSummary} in localStorage/sessionStorage for secure login, invitation handling, draft recovery, organiser setup, and purchase deduplication. We do not store auth cookies.`,
-      `${marketingToolsSummary}: ${marketingRunsWhen} You can change this any time via “Manage cookies” in the site footer (or via cookie controls in embedded event/checkout views). See our Cookie Policy for the full inventory.`,
-      `If marketing storage is accepted, completed purchases may also be measured through ${serverSideMarketingSummary}. ${serverSideMarketingDataSummary}`
+      `The ${consentCookieName} cookie and browser storage remember your analytics and marketing choices for up to ${consentCookieRetention}. Signed-in choices also sync to your account.`,
+      'Essential browser storage supports sign-in, invitations, draft recovery, organiser setup and booking confirmation. Optional storage can remember campaign information or prevent duplicate purchase tracking. The Cookie Policy lists each item.',
+      `${marketingToolsSummary}. ${marketingRunsWhen} Use “Manage cookies” in the site footer or at the bottom of embedded checkout to change your choices.`,
+      `With analytics consent, paid purchases may be measured through ${SERVER_SIDE_ANALYTICS_TECHNOLOGIES[0].name} where the organiser has configured it. ${SERVER_SIDE_ANALYTICS_TECHNOLOGIES[0].dataShared}`,
+      `With marketing consent, completed purchases may be measured through ${serverSideMarketingSummary}. ${serverSideMarketingDataSummary}`,
+      'Withdrawal stops new tracking and purchase reports still waiting to be sent once we receive your choice. Providers apply their own retention policies to data they already hold.',
     ],
+    manageCookies: true,
   },
   {
     title: '10. Children’s Data',
     body:
-      'Our services are not intended for children under 13, and we do not knowingly collect personal data from children.',
+      'Tickets can be booked for attendees of any age, subject to the event’s age rules. We use age details where needed to check eligibility and fulfil a booking. We switch off optional tracking for buyers we know are under 18 and only report purchases to optional providers after confirming the buyer is 18 or older.',
   },
   {
     title: '11. Security',
@@ -207,6 +208,7 @@ function PrivacyPolicyContent() {
                   {section.note && (
                     <p className="text-sm text-muted-foreground italic">{section.note}</p>
                   )}
+                  {section.manageCookies && <ManageCookiesButton className="underline underline-offset-2" />}
                 </CardContent>
               </Card>
             </m.div>

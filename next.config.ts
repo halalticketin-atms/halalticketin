@@ -52,10 +52,10 @@ const nextConfig: NextConfig = {
     ];
   },
   async headers() {
-    return noIndexRoutes.map((source) => ({
-      source,
-      headers: [noIndexHeader],
-    }));
+    return [
+      { source: '/:path*', headers: [{ key: 'Referrer-Policy', value: 'strict-origin' }] },
+      ...noIndexRoutes.map((source) => ({ source, headers: [noIndexHeader] })),
+    ];
   },
   images: {
     // Vercel can reject uncached image transforms even when the original is available.

@@ -8,6 +8,7 @@ export interface Ga4Event {
 }
 
 const GA4_EVENT_NAMES: Partial<Record<MarketingEventName, string>> = {
+    page_viewed: 'page_view',
     event_viewed: 'view_item',
     tickets_added: 'add_to_cart',
     checkout_started: 'begin_checkout',

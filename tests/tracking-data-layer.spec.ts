@@ -4,6 +4,7 @@ const consentCookieValue = encodeURIComponent(
   JSON.stringify({
     analytics: true,
     marketing: true,
+    guest: true,
     updatedAt: '2026-04-12T12:00:00.000Z',
     version: 2,
   }),
@@ -16,8 +17,8 @@ const eventPayload = {
     title: 'Test Event',
     slug: 'test-event',
     description: 'A wonderful test event for the community.',
-    startDatetime: '2026-05-01T18:00:00.000Z',
-    endDatetime: '2026-05-01T20:00:00.000Z',
+    startDatetime: '2030-05-01T18:00:00.000Z',
+    endDatetime: '2030-05-01T20:00:00.000Z',
     timezone: 'Europe/London',
     locationType: 'in_person',
     venue: 'Community Hall',
@@ -304,7 +305,7 @@ test.describe('Halal Ticketin data layer smoke', () => {
     await routeTrackingDependencies(page);
   });
 
-  test('pushes event-detail data layer events only after optional consent', async ({ page, context }) => {
+  test('separate grants do not duplicate event views or data layer events', async ({ page, context }) => {
     await context.clearCookies();
     await page.route('**/api/v1/public/events/test-event', async (route) => {
       await route.fulfill({
@@ -321,7 +322,24 @@ test.describe('Halal Ticketin data layer smoke', () => {
 
     expect(await getHtDataLayerEvents(page)).toHaveLength(0);
 
-    await page.getByRole('button', { name: /accept all/i }).click();
+    await page.getByRole('button', { name: /manage settings/i }).click();
+    await page.getByRole('switch', { name: /analytics storage/i }).click();
+    await page.getByRole('button', { name: /save preferences/i }).click();
+
+    const getViewCounts = () => page.evaluate(() => {
+      const { __gtagCalls = [], __fbqCalls = [] } = window as Window & { __gtagCalls?: unknown[][]; __fbqCalls?: unknown[][] };
+      return {
+        gaPageViews: __gtagCalls.filter((call) => call[0] === 'event' && call[1] === 'page_view').length,
+        gaItemViews: __gtagCalls.filter((call) => call[0] === 'event' && call[1] === 'view_item').length,
+        metaViews: __fbqCalls.filter((call) => call[0] === 'trackSingle' && call[2] === 'ViewContent').length,
+      };
+    });
+    await expect.poll(getViewCounts).toEqual({ gaPageViews: 1, gaItemViews: 1, metaViews: 0 });
+
+    await page.getByRole('button', { name: /manage cookies/i }).click();
+    await page.getByRole('switch', { name: /marketing storage/i }).click();
+    await page.getByRole('button', { name: /save preferences/i }).click();
+    await expect.poll(getViewCounts).toEqual({ gaPageViews: 1, gaItemViews: 1, metaViews: 1 });
 
     await expect.poll(async () => {
       const events = await getHtDataLayerEvents(page);

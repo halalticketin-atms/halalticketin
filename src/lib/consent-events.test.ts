@@ -30,7 +30,7 @@ describe('logConsentEvent', () => {
             marketing: false,
             source: 'event_page',
             version: 2
-        });
+        }, { anonymous: true });
     });
 
     it('does not throw when aggregate logging fails', async () => {

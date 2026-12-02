@@ -151,28 +151,75 @@ describe('createMarketingTracker', () => {
         });
     });
 
-    it('routes GA4 events with a denied consent update when analytics consent is missing (consent mode advanced)', () => {
-        const tracker = createMarketingTracker({ analyticsAllowed: false, marketingAllowed: false });
+    it('keeps GA4 uninitialised without analytics consent, including with marketing alone', () => {
+        for (const marketingAllowed of [false, true]) {
+            const tracker = createMarketingTracker({ analyticsAllowed: false, marketingAllowed });
+            tracker.trackMarketingEvent('event_viewed', {
+                providerTargets: { googleAnalyticsMeasurementId: 'G-ABC123' },
+            });
+        }
+        expect(gtagMock).not.toHaveBeenCalled();
+    });
 
-        tracker.trackMarketingEvent('event_viewed', {
-            providerTargets: { googleAnalyticsMeasurementId: 'G-ABC123' },
-            publicEventId: 'event_001',
-            publicEventTitle: 'Test Event',
-            currency: 'GBP',
+    it('sends the original session only to its GA4 stream without leaking denied click IDs or the proof', () => {
+        Object.assign(window, {
+            location: new URL('https://tickets.test/checkout/success?order_id=receipt-1&access=proof#session_id=private'),
+        });
+        const tracker = createMarketingTracker({ analyticsAllowed: true, marketingAllowed: false });
+        tracker.trackMarketingEvent('purchase_completed', {
+            receiptScoped: true,
+            providerTargets: { googleAnalyticsMeasurementId: 'G-RECEIPT1', metaPixelId: '123456789012345' },
+            orderId: 'receipt-1',
+            campaignParams: { utm_source: 'embed', utm_medium: 'email', utm_campaign: 'weekend' },
+            googleClickIds: { gclid: 'denied' },
+            ga4Attribution: { measurementId: 'G-RECEIPT1', clientId: '123.456', sessionId: '789' },
         });
 
-        expect(gtagMock).toHaveBeenCalledWith('consent', 'update', {
-            analytics_storage: 'denied',
-            ad_storage: 'denied',
-            ad_user_data: 'denied',
-            ad_personalization: 'denied',
+        const pageLocation = 'https://tickets.test/checkout/success?utm_source=embed&utm_medium=email&utm_campaign=weekend';
+        expect(gtagMock).toHaveBeenCalledWith('config', 'G-RECEIPT1', expect.objectContaining({
+            client_id: '123.456', page_location: pageLocation, cookie_path: '/checkout/success',
+            cookie_prefix: 'ht_receipt_receipt1', send_page_view: false,
+            campaign_source: 'embed', campaign_medium: 'email', campaign_name: 'weekend',
+        }));
+        const purchase = gtagMock.mock.calls.find(([command, event]) => command === 'event' && event === 'purchase')?.[2];
+        expect(purchase).toMatchObject({ transaction_id: 'receipt-1', page_location: pageLocation, session_id: '789' });
+        expect(initMetaPixelMock).not.toHaveBeenCalled();
+        expect(window.dataLayer).toEqual([]);
+        expect(window.localStorage.setItem).not.toHaveBeenCalled();
+        purchase?.event_callback();
+        expect(window['ga-disable-G-RECEIPT1']).toBe(true);
+    });
+
+    it('does not send a captured GA4 client or session to a different stream', () => {
+        createMarketingTracker({ analyticsAllowed: true, marketingAllowed: false }).trackMarketingEvent('purchase_completed', {
+            receiptScoped: true,
+            providerTargets: { googleAnalyticsMeasurementId: 'G-RECEIPT2' },
+            orderId: 'receipt-2',
+            ga4Attribution: { measurementId: 'G-OLD', clientId: '123.456', sessionId: '789' },
         });
-        expect(gtagMock).toHaveBeenCalledWith('config', 'G-ABC123', { send_page_view: false });
-        expect(gtagMock).toHaveBeenCalledWith('event', 'view_item', {
-            send_to: 'G-ABC123',
-            currency: 'GBP',
-            items: [{ item_id: 'event_001', item_name: 'Test Event' }],
+
+        expect(gtagMock.mock.calls.find(([command]) => command === 'config')?.[2]).not.toHaveProperty('client_id');
+        expect(gtagMock.mock.calls.find(([command]) => command === 'event')?.[2]).not.toHaveProperty('session_id');
+    });
+
+    it('keeps social receipt tracking off first-party cookies and retains the purchase event IDs', () => {
+        const disableCookie = vi.fn();
+        const enableCookie = vi.fn();
+        Object.assign(window.ttq!, { disableCookie, enableCookie });
+        const tracker = createMarketingTracker({ analyticsAllowed: false, marketingAllowed: true });
+        tracker.trackMarketingEvent('purchase_completed', {
+            receiptScoped: true,
+            suppressDataLayer: true,
+            providerTargets: { metaPixelId: '123456789012345', tiktokPixelId: 'CABC12345' },
+            orderId: 'receipt-3',
+            eventId: 'purchase-event',
         });
+
+        expect(initMetaPixelMock).toHaveBeenCalledWith('123456789012345', undefined, true);
+        expect(trackPixelEventMock).toHaveBeenCalledWith('123456789012345', 'Purchase', expect.anything(), { eventId: 'purchase-event' });
+        expect(ttqTrackMock).toHaveBeenCalledWith('Purchase', expect.anything(), { event_id: 'purchase-event' });
+        expect(disableCookie.mock.invocationCallOrder[0]).toBeLessThan(ttqLoadMock.mock.invocationCallOrder[0]);
+        expect(enableCookie).not.toHaveBeenCalled();
     });
 
     it('routes TikTok events through the targeted pixel instance when marketing consent is allowed', () => {
@@ -295,7 +342,7 @@ describe('createMarketingTracker', () => {
     });
 
     it('configures the Google Ads destination on landing events so gclid is captured', () => {
-        const tracker = createMarketingTracker({ analyticsAllowed: false, marketingAllowed: false });
+        const tracker = createMarketingTracker({ analyticsAllowed: false, marketingAllowed: true });
 
         tracker.trackMarketingEvent('page_viewed', {
             providerTargets: {
@@ -362,7 +409,7 @@ describe('createMarketingTracker', () => {
         ]);
     });
 
-    it('routes Google Ads conversions as denied-consent pings and withholds user data without marketing consent', () => {
+    it('does not initialise Ads or send buyer data with analytics consent alone', () => {
         const tracker = createMarketingTracker({ analyticsAllowed: true, marketingAllowed: false });
 
         tracker.trackMarketingEvent('purchase_completed', {
@@ -378,19 +425,7 @@ describe('createMarketingTracker', () => {
             currency: 'GBP',
         });
 
-        expect(gtagMock).toHaveBeenCalledWith('consent', 'update', {
-            analytics_storage: 'granted',
-            ad_storage: 'denied',
-            ad_user_data: 'denied',
-            ad_personalization: 'denied',
-        });
-        expect(gtagMock).toHaveBeenCalledWith('event', 'conversion', {
-            send_to: 'AW-123456789/abcDEFghiJKL',
-            value: 29.2,
-            currency: 'GBP',
-            transaction_id: 'order_123',
-        });
-        expect(gtagMock.mock.calls.filter((call) => call[0] === 'set')).toEqual([]);
+        expect(gtagMock).not.toHaveBeenCalled();
     });
 
     it('pushes purchase data layer payload without accidental personal or payment fields', () => {

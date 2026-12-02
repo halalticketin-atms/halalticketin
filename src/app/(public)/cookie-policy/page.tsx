@@ -5,10 +5,12 @@ import Link from 'next/link';
 import { LazyMotion, domAnimation } from 'motion/react';
 import * as m from 'motion/react-m';
 import { Card, CardContent } from '@/components/ui/card';
+import { ManageCookiesButton } from '@/components/privacy/manage-cookies-button';
 import {
     BROWSER_STORAGE_ITEMS,
     FIRST_PARTY_COOKIES,
     OPTIONAL_TECHNOLOGIES,
+    SERVER_SIDE_ANALYTICS_TECHNOLOGIES,
     SERVER_SIDE_MARKETING_TECHNOLOGIES,
     getConsentCategory,
 } from '@/lib/consent-inventory';
@@ -21,8 +23,7 @@ type Section = {
 const essentialCategory = getConsentCategory('essential');
 const analyticsCategory = getConsentCategory('analytics');
 const marketingCategory = getConsentCategory('marketing');
-const essentialBrowserStorage = BROWSER_STORAGE_ITEMS.filter((item) => item.categoryId === 'essential');
-const effectiveDate = '15 June 2026';
+const effectiveDate = '2 December 2026';
 
 const sections: Section[] = [
     {
@@ -53,16 +54,19 @@ const sections: Section[] = [
         )
     },
     {
-        title: '3. Essential browser storage (non-cookie)',
+        title: '3. Browser storage beyond cookies',
         content: (
             <ul className="space-y-4">
-                {essentialBrowserStorage.map((item) => (
-                    <li key={item.key} className="rounded-lg border p-4">
+                {BROWSER_STORAGE_ITEMS.map((item) => (
+                    <li key={`${item.storage}:${item.key}`} className="rounded-lg border p-4">
                         <p className="font-medium">
-                            {item.storage} — {item.key}
+                            {item.key}
                         </p>
                         <p className="text-sm text-muted-foreground">{item.purpose}</p>
                         <p className="text-xs text-muted-foreground mt-1">{item.retention}</p>
+                        <p className="text-xs text-muted-foreground mt-1">
+                            {item.categoryId === 'optional' ? 'Analytics or marketing storage' : getConsentCategory(item.categoryId)?.label} · {item.storage}
+                        </p>
                     </li>
                 ))}
             </ul>
@@ -96,16 +100,15 @@ const sections: Section[] = [
         )
     },
     {
-        title: '5. Server-side marketing conversion events',
+        title: '5. Purchase reporting from our servers',
         content: (
             <div className="space-y-4">
                 <p className="text-muted-foreground">
-                    Some organiser marketing tools do not place cookies from your browser. Instead, Halal Ticketin may
-                    send a completed-purchase event from our backend to the organiser&apos;s configured provider after
-                    marketing storage is accepted.
+                    When you allow the relevant optional category, Halal Ticketin may report a completed purchase
+                    directly to an organiser&apos;s configured provider. We check that your consent still applies before sending.
                 </p>
                 <ul className="space-y-4">
-                    {SERVER_SIDE_MARKETING_TECHNOLOGIES.map((tech) => (
+                    {[...SERVER_SIDE_ANALYTICS_TECHNOLOGIES, ...SERVER_SIDE_MARKETING_TECHNOLOGIES].map((tech) => (
                         <li key={tech.name} className="rounded-lg border p-4">
                             <p className="font-medium">{tech.name}</p>
                             <p className="text-sm text-muted-foreground">{tech.purpose}</p>
@@ -125,15 +128,15 @@ const sections: Section[] = [
         content: (
             <div className="space-y-3 text-muted-foreground">
                 <p>
-                    You can change analytics and marketing storage at any time using the “Manage cookies” control in
-                    our site footer. In embedded event/checkout views, the same controls are available in the cookie
-                    banner.
+                    You can change analytics and marketing storage at any time using “Manage cookies” in the site
+                    footer or at the bottom of the embedded checkout.
                 </p>
                 <p>
-                    Choosing “Reject optional” keeps Halal Ticketin running but stops optional analytics and marketing
-                    tracking. Clearing cookies or browser storage in your browser settings will also sign you out and
-                    reset cached data described above.
+                    Choose “Reject optional” to stop both categories, or switch either category off separately.
+                    Booking still works. Your choice stops new tracking and purchase reports still waiting to be sent once
+                    we receive it. Clearing site data in your browser resets saved choices and can also sign you out.
                 </p>
+                <ManageCookiesButton className="underline underline-offset-2" />
             </div>
         )
     },

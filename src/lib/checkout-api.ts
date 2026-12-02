@@ -31,14 +31,17 @@ export interface CheckoutRequest {
   ticketAttendees?: TicketAttendeePayload[];
   promoCode?: string;
   tracking?: {
+    analyticsConsent?: boolean;
     marketingConsent: boolean;
+    analyticsConsentToken?: string;
+    marketingConsentToken?: string;
+    ga4Attribution?: { measurementId: string; clientId: string; sessionId?: string };
     fbp?: string;
     fbc?: string;
     fbclid?: string;
     ttclid?: string;
     ttp?: string;
     eventSourceUrl?: string;
-    // First-party campaign attribution; sent regardless of marketing consent.
     utmSource?: string;
     utmMedium?: string;
     utmCampaign?: string;
@@ -326,6 +329,8 @@ export async function handleCheckout(
   options?: {
     redirectTarget?: 'self' | 'top';
     accessCode?: string;
+    accessToken?: string;
+    embedPurchaseHandoff?: (orderId: string, checkoutUrl: string) => Promise<boolean>;
   }
 ): Promise<{
   success: boolean;
@@ -337,7 +342,7 @@ export async function handleCheckout(
   error?: string;
   adjustedItems?: Array<{ ticketTypeId: string; quantity: number }>;
 }> {
-  const result = await createCheckoutSession(eventId, request, undefined, options?.accessCode);
+  const result = await createCheckoutSession(eventId, request, options?.accessToken, options?.accessCode);
 
   if (!result.success) {
     const issuesSuffix =
@@ -370,7 +375,8 @@ export async function handleCheckout(
       }
     }
     if (options?.redirectTarget === 'top' && window.top) {
-      window.top.location.href = result.checkoutUrl;
+      const handedOff = result.orderId && await options.embedPurchaseHandoff?.(result.orderId, result.checkoutUrl);
+      if (!handedOff) window.top.location.href = result.checkoutUrl;
     } else {
       window.location.href = result.checkoutUrl;
     }

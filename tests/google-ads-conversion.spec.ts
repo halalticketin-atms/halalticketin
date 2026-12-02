@@ -4,6 +4,7 @@ const marketingConsentCookieValue = encodeURIComponent(
   JSON.stringify({
     analytics: false,
     marketing: true,
+    guest: true,
     updatedAt: '2026-04-12T12:00:00.000Z',
     version: 2,
   }),
@@ -13,6 +14,7 @@ const analyticsOnlyConsentCookieValue = encodeURIComponent(
   JSON.stringify({
     analytics: true,
     marketing: false,
+    guest: true,
     updatedAt: '2026-04-12T12:00:00.000Z',
     version: 2,
   }),
@@ -255,6 +257,7 @@ test.describe('Google Ads conversion smoke', () => {
       'AW-123456789',
       {
         send_page_view: false,
+        page_location: new URL('/checkout/success', page.url()).href,
       },
     ]);
     expect(await getGtagCalls(page)).toContainEqual([
@@ -269,6 +272,7 @@ test.describe('Google Ads conversion smoke', () => {
       'conversion',
       {
         send_to: 'AW-123456789/abcDEFghiJKL',
+        page_location: new URL('/checkout/success', page.url()).href,
         value: 29.2,
         currency: 'GBP',
         transaction_id: 'order_123',

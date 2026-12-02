@@ -4,6 +4,7 @@ const analyticsConsentCookieValue = encodeURIComponent(
   JSON.stringify({
     analytics: true,
     marketing: false,
+    guest: true,
     updatedAt: '2026-04-12T12:00:00.000Z',
     version: 2,
   }),
@@ -245,6 +246,7 @@ test.describe('GA4 tracking smoke', () => {
       'G-ABC123',
       {
         send_page_view: false,
+        page_location: new URL('/events/test-event', page.url()).href,
       },
     ]);
     expect(gtagCalls).toContainEqual([
@@ -252,6 +254,7 @@ test.describe('GA4 tracking smoke', () => {
       'view_item',
       {
         send_to: 'G-ABC123',
+        page_location: new URL('/events/test-event', page.url()).href,
         currency: 'GBP',
         items: [
           {
@@ -275,6 +278,42 @@ test.describe('GA4 tracking smoke', () => {
         content_name: 'Test Event',
       },
     ]);
+  });
+
+  test('measures a campaign arriving through an event ID once on its canonical URL', async ({ page, context }) => {
+    await context.addCookies([{ name: 'ht_consent', value: analyticsConsentCookieValue, domain: '127.0.0.1', path: '/' }]);
+    await page.route('**/api/v1/public/events/*', (route) => route.fulfill({ json: eventPayload }));
+    let tagLoads = 0;
+    await page.route('**/gtag/js**', (route) => {
+      tagLoads++;
+      return route.fulfill({ contentType: 'application/javascript', body: '' });
+    });
+    await page.goto('/events/123e4567-e89b-12d3-a456-426614174000?utm_source=newsletter');
+    await expect(page).toHaveURL(/\/events\/test-event\?utm_source=newsletter$/);
+    await expect.poll(async () => (await getGtagCalls(page)).filter((call) => call[1] === 'view_item')).toHaveLength(1);
+    expect(await getGtagCalls(page)).toContainEqual(['event', 'page_view', {
+      send_to: 'G-ABC123', page_location: page.url(), currency: 'GBP',
+    }]);
+    expect(tagLoads).toBe(1);
+  });
+
+  test('isolates organiser tags on navigation and resumes event tracking on back', async ({ page, context }) => {
+    await context.addCookies([{ name: 'ht_consent', value: analyticsConsentCookieValue, domain: '127.0.0.1', path: '/' }]);
+    await page.route('**/api/v1/public/events/test-event', (route) => route.fulfill({ json: eventPayload }));
+    await page.route('**/api/v1/public/organizers/org_123', (route) => route.fulfill({ json: {
+      organizer: { id: 'org_123', name: 'Test Organizer' }, upcomingEvents: [], pastEvents: [],
+    } }));
+    await page.goto('/events/test-event?utm_campaign=organiser-a&gclid=organiser-a-click');
+    await expect.poll(async () => (await getGtagCalls(page)).some((call) => call[1] === 'view_item')).toBe(true);
+    await page.evaluate(() => { document.documentElement.dataset.organiserTagLoaded = 'yes'; });
+    await page.locator('a[href="/organizers/org_123"]').first().click();
+    await expect(page).toHaveURL(/\/organizers\/org_123$/);
+    await expect(page.locator('html')).not.toHaveAttribute('data-organiser-tag-loaded', 'yes');
+    expect(await page.evaluate(() => window.__htConfiguredGoogleTagDestinations?.has('G-ABC123') ?? false)).toBe(false);
+    expect(await page.evaluate(() => document.referrer)).toBe(new URL('/', page.url()).href);
+    await page.goBack();
+    await expect(page).toHaveURL(/\/events\/test-event\?/);
+    await expect.poll(async () => (await getGtagCalls(page)).some((call) => call[1] === 'view_item')).toBe(true);
   });
 
   test('fires a GA4 purchase once with transaction_id on checkout success', async ({ page, context }) => {
@@ -309,6 +348,7 @@ test.describe('GA4 tracking smoke', () => {
       'purchase',
       {
         send_to: 'G-ABC123',
+        page_location: new URL('/checkout/success', page.url()).href,
         currency: 'GBP',
         value: 29.2,
         items: [

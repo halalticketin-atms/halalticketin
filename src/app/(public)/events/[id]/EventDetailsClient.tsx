@@ -24,6 +24,7 @@ export function EventDetailsClient({ slug, initialData, initialRenderTime }: { s
         <div inert={Boolean(event) && !isValidated}>
             <PublicEventPageContent
                 event={event}
+                trackingPageReady={isValidated && (!event?.slug || event.slug === slug)}
                 tickets={tickets}
                 isLoading={isLoading}
                 error={error}

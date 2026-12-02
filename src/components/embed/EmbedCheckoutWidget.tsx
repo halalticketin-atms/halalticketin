@@ -6,6 +6,7 @@ import type { PublicEventRecord, PublicTicketRecord } from '@/lib/events-api';
 import { normalizeEmbedAppearance, type EmbedAppearanceInput } from '@/lib/embed';
 import { PublicEventPageContent } from '@/components/events/PublicEventPageContent';
 import { embedAppearanceStyles } from '@/lib/embed-appearance';
+import { ManageCookiesButton } from '@/components/privacy/manage-cookies-button';
 
 export function EmbedCheckoutWidget({
     event, tickets, isLoading, error, theme, appearance, eventSlug,
@@ -102,7 +103,7 @@ export function EmbedCheckoutWidget({
                 ) : (
                     <PublicEventPageContent
                         event={event} tickets={tickets} isLoading={isLoading} error={error}
-                        isPreview={isPreview} embedMode="checkout"
+                        isPreview={isPreview} embedMode="checkout" trackingPageReady={isValidated}
                         embedShowDetails={settings.showDetails} embedMinimal={settings.minimal}
                         organizerNameOverride={event?.organizerName ?? null}
                         accessStatus={accessStatus} accessMessage={accessMessage}
@@ -117,7 +118,10 @@ export function EmbedCheckoutWidget({
                     Delivered with Ihsan by HalalTicketin&apos;
                 </span>
                 {!isPreview && (
-                    <a href={hostedUrl} target="_top" className="inline-flex min-h-11 items-center underline underline-offset-4">Open event page</a>
+                    <div className="flex flex-wrap items-center gap-x-4">
+                        {event && <ManageCookiesButton source="embed" className="ml-0 min-h-11 px-0 text-xs underline underline-offset-4" />}
+                        <a href={hostedUrl} target="_top" className="inline-flex min-h-11 items-center underline underline-offset-4">Open event page</a>
+                    </div>
                 )}
             </footer>
             {/* Match the iframe theme and navigation offset before the portal-token effect runs. */}

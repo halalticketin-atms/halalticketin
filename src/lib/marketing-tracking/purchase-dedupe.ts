@@ -9,7 +9,8 @@ export const hasTrackedProviderPurchase = (provider: PurchaseTrackingProvider, o
     }
 
     try {
-        return window.localStorage.getItem(buildPurchaseKey(provider, orderId)) === '1';
+        return window.localStorage.getItem(buildPurchaseKey(provider, orderId)) === '1'
+            || (provider === 'meta' && window.localStorage.getItem(`ht_purchase_tracked:${orderId}`) === '1');
     } catch {
         return false;
     }

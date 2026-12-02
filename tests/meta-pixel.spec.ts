@@ -1,9 +1,11 @@
+import { createHash } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 
 const consentCookieValue = encodeURIComponent(
   JSON.stringify({
     analytics: true,
     marketing: true,
+    guest: true,
     updatedAt: '2026-04-12T12:00:00.000Z',
     version: 2,
   }),
@@ -16,8 +18,8 @@ const eventPayload = {
     title: 'Test Event',
     slug: 'test-event',
     description: 'A wonderful test event for the community.',
-    startDatetime: '2026-05-01T18:00:00.000Z',
-    endDatetime: '2026-05-01T20:00:00.000Z',
+    startDatetime: '2030-05-01T18:00:00.000Z',
+    endDatetime: '2030-05-01T20:00:00.000Z',
     timezone: 'Europe/London',
     locationType: 'in_person',
     venue: 'Community Hall',
@@ -278,6 +280,9 @@ test.describe('Meta Pixel smoke', () => {
       return calls.filter((call) => call[0] === 'trackSingle' && call[2] === 'InitiateCheckout').length;
     }).toBe(2);
 
+    await page.getByRole('button', { name: /close checkout/i }).click();
+    await ticketCard.locator('button').first().click();
+
     const calls = await getFbqCalls(page);
 
     expect(calls).toEqual(
@@ -307,6 +312,7 @@ test.describe('Meta Pixel smoke', () => {
     );
 
     const addToCartCalls = calls.filter((call) => call[0] === 'trackSingle' && call[2] === 'AddToCart');
+    expect(addToCartCalls).toHaveLength(2);
     expect(addToCartCalls).toContainEqual([
       'trackSingle',
       '123456789012345',
@@ -572,6 +578,92 @@ test.describe('Meta Pixel smoke', () => {
       {
         eventID: 'meta_event_123',
       },
+    ]);
+  });
+
+  test('keeps hosted tickets visible after an account switch and only reports for the purchasing account', async ({ page }) => {
+    const buyer = 'receipt-owner';
+    const otherBuyer = 'switched-account';
+    const tokenKey = 'halal-ticketin-access-token';
+    const receiptProof = 'hosted-receipt-proof';
+    const marker = createHash('sha256').update(JSON.stringify([successOrderPayload.orderId, buyer])).digest('hex');
+    await page.addInitScript(({ tokenKey, buyer, orderId }) => {
+      localStorage.setItem(tokenKey, buyer);
+      sessionStorage.setItem(`checkout_email_${orderId}`, 'owner@example.test');
+    }, { tokenKey, buyer, orderId: successOrderPayload.orderId });
+    await page.route('**/api/web-session', (route) => route.fulfill({ status: 204 }));
+    await page.route('**/api/v1/auth/me', (route) => route.fulfill({
+      json: {
+        user: { id: route.request().headers().authorization.slice(7), name: 'Test Buyer', dateOfBirth: '1997-12-01' },
+        memberships: [],
+        isOrganizer: false,
+        needsOnboarding: false,
+      },
+    }));
+    await page.route('**/api/v1/auth/me/consent', (route) => route.fulfill({
+      json: { analytics: false, marketing: true, updatedAt: '2026-08-16T12:00:00.000Z', version: 2 },
+    }));
+
+    let releaseStatus!: () => void;
+    const statusGate = new Promise<void>((resolve) => { releaseStatus = resolve; });
+    await page.route('**/api/v1/orders/order_123/status', async (route) => {
+      await statusGate;
+      if (route.request().headers().authorization !== `Bearer ${receiptProof}`) {
+        await route.fulfill({ status: 403, json: {} });
+        return;
+      }
+      await route.fulfill({ json: { ...successOrderPayload, tracking: { purchaseAccountMarker: marker } } });
+    });
+
+    const waitForConsentOwner = async (id: string) => {
+      await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('ht_consent') ?? 'null')?.accountUserId)).toBe(id);
+    };
+    const switchAccount = async (id: string) => {
+      await page.evaluate(({ key, id }) => {
+        const oldValue = localStorage.getItem(key);
+        localStorage.setItem(key, id);
+        window.dispatchEvent(new StorageEvent('storage', { key, oldValue, newValue: id, storageArea: localStorage }));
+      }, { key: tokenKey, id });
+      await waitForConsentOwner(id);
+    };
+    const purchases = async () => (await getFbqCalls(page)).filter((call) => call[0] === 'trackSingle' && call[2] === 'Purchase');
+
+    await page.goto(`/checkout/success?order_id=order_123#access=${receiptProof}`);
+    await waitForConsentOwner(buyer);
+    await switchAccount(otherBuyer);
+    releaseStatus();
+    await expect(page.getByRole('heading', { name: 'Payment Successful!' })).toBeVisible();
+    await expect(page.getByText('General Admission')).toBeVisible();
+    await page.waitForLoadState('networkidle');
+    expect(await purchases()).toEqual([]);
+    expect(JSON.stringify(await getFbqCalls(page))).not.toContain('owner@example.test');
+
+    await switchAccount(buyer);
+    await expect.poll(purchases).toEqual([
+      ['trackSingle', '123456789012345', 'Purchase', expect.anything(), { eventID: 'meta_event_123' }],
+    ]);
+    expect(await getFbqCalls(page)).toContainEqual(['init', '123456789012345', { em: 'owner@example.test' }]);
+  });
+
+  test('keeps guest embedded purchase consent when a former account refused on this browser', async ({ page, context }) => {
+    await context.clearCookies();
+    await page.addInitScript(() => {
+      localStorage.setItem('ht_consent', JSON.stringify({
+        accountUserId: 'former-account', analytics: false, marketing: false, version: 2,
+      }));
+    });
+    const { orderId, organizerId } = successOrderPayload;
+    await context.addCookies([{
+      name: `ht_embed_purchase_${orderId}`,
+      value: encodeURIComponent(JSON.stringify({ orderId, organizerId, analytics: false, marketing: true, expiresAt: Date.now() + 60_000 })),
+      domain: '127.0.0.1',
+      path: '/checkout/success',
+    }]);
+
+    await page.goto(`/checkout/success?order_id=${orderId}#access=guest-receipt-proof`);
+    await expect(page.getByRole('heading', { name: 'Payment Successful!' })).toBeVisible();
+    await expect.poll(async () => (await getFbqCalls(page)).filter((call) => call[0] === 'trackSingle' && call[2] === 'Purchase')).toEqual([
+      ['trackSingle', '123456789012345', 'Purchase', expect.anything(), { eventID: 'meta_event_123' }],
     ]);
   });
 });

@@ -13,7 +13,7 @@ export interface FirstPartyCookie {
     name: string;
     purpose: string;
     retention: string;
-    categoryId: ConsentCategoryId;
+    categoryId: ConsentCategoryId | 'optional';
 }
 
 export interface BrowserStorageItem {
@@ -21,7 +21,7 @@ export interface BrowserStorageItem {
     storage: 'localStorage' | 'sessionStorage';
     purpose: string;
     retention: string;
-    categoryId: ConsentCategoryId;
+    categoryId: ConsentCategoryId | 'optional';
 }
 
 export interface ThirdPartyTechnology {
@@ -34,14 +34,14 @@ export interface ThirdPartyTechnology {
     categoryId: ConsentCategoryId;
 }
 
-export interface ServerSideMarketingTechnology {
+export interface ServerSideTechnology {
     name: string;
     provider: string;
     endpoint: string;
     purpose: string;
     dataShared: string;
     runsWhen: string;
-    categoryId: 'marketing';
+    categoryId: 'analytics' | 'marketing';
 }
 
 export const CONSENT_COOKIE_NAME = 'ht_consent';
@@ -52,21 +52,21 @@ export const CONSENT_CATEGORIES: ConsentCategory[] = [
         id: 'essential',
         label: 'Essential storage',
         description:
-            "Keeps Halal Ticketin' functioning by remembering your consent choice, keeping you signed in, securing account and invitation flows, and preventing duplicate purchase tracking. This runs on every visit.",
+            "Keeps Halal Ticketin' functioning by remembering your choices, keeping you signed in, and securing booking, account and invitation flows.",
         required: true
     },
     {
         id: 'analytics',
         label: 'Analytics storage',
         description:
-            'Lets event organisers measure event page and checkout performance using Google Analytics. After you opt in, Google Analytics tooling may load only on public event and checkout pages where an organiser has configured a GA4 Measurement ID.',
+            'Lets event organisers measure visits, checkout and sales through our campaign reports and, where configured, Google Analytics. Campaign reporting can use labels in the event link to group ticket sales by campaign.',
         required: false
     },
     {
         id: 'marketing',
         label: 'Marketing storage',
         description:
-            'Lets event organisers understand how people find their events using advertising tools such as Meta Pixel, TikTok Pixel, and Google Ads. After you opt in, we only initialise organiser destinations and send tracking events on public event and checkout pages.',
+            'Lets event organisers measure ads on public event and checkout pages using their configured Meta, TikTok or Google Ads tools, and may report completed purchases to their configured ad provider.',
         required: false
     }
 ];
@@ -75,9 +75,15 @@ export const FIRST_PARTY_COOKIES: FirstPartyCookie[] = [
     {
         name: CONSENT_COOKIE_NAME,
         purpose:
-            'Remembers whether you opted into analytics and marketing storage so optional scripts stay on/off across visits in this browser. For signed-in users, we also sync consent to your account preferences.',
+            'Remembers guest choices across visits. If you opt in as a guest, it may hold random codes used to link that choice to a purchase and stop future reporting if you withdraw. Signed-in choices are tied to your account.',
         retention: `${CONSENT_COOKIE_MAX_AGE_DAYS} days`,
         categoryId: 'essential'
+    },
+    {
+        name: 'ht_embed_purchase_{orderId}',
+        purpose: 'If you allow measurement in an embedded checkout, the ticket receipt uses this cookie to report that purchase to the organiser’s selected tools. It carries the choices and campaign details for that order only.',
+        retention: 'Up to 24 hours',
+        categoryId: 'optional'
     }
 ];
 
@@ -161,35 +167,103 @@ export const BROWSER_STORAGE_ITEMS: BrowserStorageItem[] = [
         categoryId: 'essential'
     },
     {
+        key: CONSENT_COOKIE_NAME,
+        storage: 'localStorage',
+        purpose: 'Remembers your choice across tabs on the Halal Ticketin website. When signed in, it keeps the choice tied to your account.',
+        retention: `${CONSENT_COOKIE_MAX_AGE_DAYS} days`,
+        categoryId: 'essential'
+    },
+    {
+        key: CONSENT_COOKIE_NAME,
+        storage: 'sessionStorage',
+        purpose: 'Remembers your choice for this tab on the Halal Ticketin website if persistent browser storage is unavailable.',
+        retention: 'Removed when the tab is closed.',
+        categoryId: 'essential'
+    },
+    {
         key: 'ht_embed_consent',
         storage: 'sessionStorage',
-        purpose: 'Stores consent preference for embedded checkout/event experiences in the current tab session.',
-        retention: 'Removed when the embed tab is closed.',
+        purpose: 'Remembers your choice for checkout embedded on an organiser’s website in the current tab.',
+        retention: 'Removed when the tab is closed.',
         categoryId: 'essential'
     },
     {
-        key: 'ht_purchase_tracked:{orderId}',
+        key: 'ht_account_consent_pending:{accountId}',
         storage: 'localStorage',
-        purpose:
-            'Legacy flag that stops duplicate Meta Pixel “Purchase” events by remembering which orders already fired.',
-        retention: 'One legacy flag per order that stays until you clear browser storage.',
+        purpose: 'Remembers a signed-in consent choice so we can retry syncing it to the account that made it.',
+        retention: 'Removed when the account choice syncs or you clear browser storage.',
         categoryId: 'essential'
     },
     {
-        key: 'ht_purchase_tracked:{provider}:{orderId}',
-        storage: 'localStorage',
-        purpose:
-            'Stops duplicate optional purchase events by remembering which provider already received a purchase event for an order.',
-        retention: 'One flag per order that stays until you clear browser storage.',
+        key: 'ht_under18_tracking',
+        storage: 'sessionStorage',
+        purpose: 'Remembers whether the buyer disclosed an age under 18 so optional tracking stays off for this tab.',
+        retention: 'Removed when the buyer confirms a corrected adult age or you close the tab.',
         categoryId: 'essential'
+    },
+    {
+        key: 'ht_purchase_withdrawal:{consent-code}',
+        storage: 'localStorage',
+        purpose: 'Keeps a request to stop optional purchase reporting available for retry if the first request fails.',
+        retention: 'Removed when the withdrawal request succeeds or you clear browser storage.',
+        categoryId: 'essential'
+    },
+    {
+        key: 'ht-checkout-proof:{orderId}',
+        storage: 'sessionStorage',
+        purpose: 'Keeps the booking confirmation accessible in the current tab after the secure checkout link opens.',
+        retention: 'Removed when you close the tab or clear browser storage.',
+        categoryId: 'essential'
+    },
+    {
+        key: 'ht_purchase_order_withdrawal:{orderId}',
+        storage: 'sessionStorage',
+        purpose: 'Remembers which optional categories to stop for a booking so the request can be retried if it fails.',
+        retention: 'Removed when the withdrawal request succeeds or you close the tab.',
+        categoryId: 'essential'
+    },
+    {
+        key: 'checkout_email_{orderId}',
+        storage: 'sessionStorage',
+        purpose: 'Remembers the email for the current booking so we can release tickets if you cancel payment. If you allow marketing, an eligible ad provider may use it for purchase matching.',
+        retention: 'Removed when checkout completes, the cancellation is confirmed or you close the tab.',
+        categoryId: 'essential'
+    },
+    {
+        key: 'ht_campaign_analytics:{organiserId}',
+        storage: 'sessionStorage',
+        purpose: 'Remembers campaign labels from the event link so the organiser can see how many ticket sales came from that campaign.',
+        retention: 'Until you turn off analytics, close the tab or clear browser storage.',
+        categoryId: 'analytics'
+    },
+    {
+        key: 'ht_campaign_marketing:{organiserId}',
+        storage: 'sessionStorage',
+        purpose: 'Remembers click identifiers for the organiser’s configured ad providers.',
+        retention: 'Until you turn off marketing, close the tab or clear browser storage.',
+        categoryId: 'marketing'
+    },
+    {
+        key: 'ht_purchase_tracked:ga4:{orderId}',
+        storage: 'localStorage',
+        purpose: 'Prevents sending the same purchase to Google Analytics more than once.',
+        retention: 'Until you turn off analytics or clear browser storage.',
+        categoryId: 'analytics'
+    },
+    {
+        key: 'ht_purchase_tracked:{ad-provider}:{orderId}',
+        storage: 'localStorage',
+        purpose: 'Prevents sending the same purchase to an ad provider more than once.',
+        retention: 'Until you turn off marketing or clear browser storage.',
+        categoryId: 'marketing'
     },
     {
         key: 'ht_data_layer_purchase_tracked:{orderId}',
         storage: 'localStorage',
         purpose:
-            'Stops duplicate first-party data layer purchase events by remembering which orders already pushed a purchase event.',
-        retention: 'One flag per order that stays until you clear browser storage.',
-        categoryId: 'essential'
+            'Prevents duplicate optional purchase events in the browser’s tracking data layer.',
+        retention: 'Until both optional categories are off or you clear browser storage.',
+        categoryId: 'optional'
     }
 ];
 
@@ -202,7 +276,7 @@ export const ANALYTICS_TECHNOLOGIES: ThirdPartyTechnology[] = [
         purpose:
             'Allows organisers to measure event page views, checkout starts, and purchases in their own Google Analytics property.',
         runsWhen:
-            'The Google tag library can load after you enable analytics or marketing storage. We configure GA4 and send GA4 events only after analytics storage is enabled and only where an organiser has configured a GA4 Measurement ID.',
+            'The Google tag can load after you enable analytics or marketing storage and the organiser has configured a matching tool. We send GA4 events only after analytics storage is enabled and where the organiser has configured Google Analytics.',
         categoryId: 'analytics'
     }
 ];
@@ -222,7 +296,7 @@ export const MARKETING_TECHNOLOGIES: ThirdPartyTechnology[] = [
         name: 'TikTok Pixel',
         provider: 'Event organisers via TikTok',
         host: 'https://analytics.tiktok.com',
-        cookies: ['_ttp', '_tt_enable_cookie'],
+        cookies: ['_ttp', '_tt_enable_cookie', 'ttcsid_', 'ttcsid_<pixel code>', 'ttclid'],
         purpose:
             'Allows organisers to measure event page views, checkout activity, and purchases for TikTok advertising attribution.',
         runsWhen:
@@ -247,17 +321,29 @@ export const OPTIONAL_TECHNOLOGIES: ThirdPartyTechnology[] = [
     ...MARKETING_TECHNOLOGIES
 ];
 
-export const SERVER_SIDE_MARKETING_TECHNOLOGIES: ServerSideMarketingTechnology[] = [
+export const SERVER_SIDE_ANALYTICS_TECHNOLOGIES: ServerSideTechnology[] = [
+    {
+        name: 'Google Analytics Measurement Protocol',
+        provider: 'Event organisers via Google',
+        endpoint: 'https://www.google-analytics.com',
+        purpose: 'Reports completed paid purchases to the organiser’s Google Analytics property. Organisers can import these purchases into Google Ads for conversion reporting.',
+        dataShared: 'Google Analytics browser and session identifiers where available, transaction ID, value, currency and ticket item details.',
+        runsWhen: 'Only after analytics storage is accepted, for paid purchases by buyers confirmed to be 18 or older, where the organiser has configured server-side Google Analytics. Google receives an advertising data consent signal that reflects your separate marketing choice.',
+        categoryId: 'analytics'
+    }
+];
+
+export const SERVER_SIDE_MARKETING_TECHNOLOGIES: ServerSideTechnology[] = [
     {
         name: 'Meta Conversions API',
         provider: 'Event organisers via Meta',
         endpoint: 'https://graph.facebook.com',
         purpose:
-            'Allows organisers to measure completed purchases in Meta Events Manager when browser tracking is blocked or unavailable.',
+            'Reports completed purchases to Meta Events Manager so organisers can measure their ads.',
         dataShared:
             'Purchase event details, order and ticket identifiers, purchase value and currency, hashed attendee email, browser identifiers where present, IP address, user agent, and event page URL.',
         runsWhen:
-            'Only after marketing storage is accepted, only for completed purchases, and only where the organiser has configured a Meta Pixel ID and Conversions API token.',
+            'Only after marketing storage is accepted, for completed purchases by buyers confirmed to be 18 or older, where the organiser has configured Meta Conversions API and marketing consent is still active.',
         categoryId: 'marketing'
     },
     {
@@ -265,11 +351,11 @@ export const SERVER_SIDE_MARKETING_TECHNOLOGIES: ServerSideMarketingTechnology[]
         provider: 'Event organisers via TikTok',
         endpoint: 'https://business-api.tiktok.com',
         purpose:
-            'Allows organisers to measure completed purchases in TikTok Events Manager when browser tracking is blocked or unavailable.',
+            'Reports completed purchases to TikTok Events Manager so organisers can measure their ads.',
         dataShared:
             'Purchase event details, order and ticket identifiers, purchase value and currency, hashed attendee email, browser identifiers where present, IP address, user agent, and event page URL.',
         runsWhen:
-            'Only after marketing storage is accepted, only for completed purchases, and only where the organiser has configured a TikTok Pixel ID and Events API token.',
+            'Only after marketing storage is accepted, for completed purchases by buyers confirmed to be 18 or older, where the organiser has configured TikTok Events API and marketing consent is still active.',
         categoryId: 'marketing'
     }
 ];

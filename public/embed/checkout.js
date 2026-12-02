@@ -138,7 +138,7 @@
             frame.style.transition = 'height 180ms ease-out';
         }
         frame.setAttribute('loading', 'lazy');
-        frame.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+        frame.setAttribute('referrerpolicy', 'origin');
 
         container.appendChild(frame);
         frames.add(frame);
@@ -149,27 +149,54 @@
         document.querySelectorAll(CONTAINER_SELECTOR).forEach(createIframe);
     }
 
-    function handleResize(event) {
-        if (event.origin !== siteUrl.origin || !event.data || event.data.source !== 'ht-embed' || event.data.type !== 'resize') {
+    function handleMessage(event) {
+        if (event.origin !== SITE_BASE || event.data?.source !== 'ht-embed') {
             return;
         }
 
+        const frame = Array.from(frames).find((candidate) =>
+            candidate.isConnected && candidate.contentWindow === event.source);
+        if (!frame) return;
+
+        if (event.data.type === 'campaign-request') {
+            if (!Number.isSafeInteger(event.data.id) || event.data.id <= 0) return;
+            const keys = [
+                ...(event.data.analytics === true ? ['utm_source', 'utm_medium', 'utm_campaign'] : []),
+                ...(event.data.meta === true ? ['fbclid'] : []),
+                ...(event.data.tiktok === true ? ['ttclid'] : []),
+                ...(event.data.googleAds === true ? ['gclid', 'gbraid', 'wbraid'] : []),
+            ];
+            const query = new URLSearchParams(window.location.search);
+            const params = {};
+            for (const key of keys) {
+                const value = query.get(key);
+                const trimmed = value?.trim();
+                if (!trimmed) continue;
+                if (key === 'fbclid') {
+                    // Meta uses the original, case-sensitive Click ID to match the purchase.
+                    if (value === trimmed && value.length <= 512 && !value.includes('\0')) params[key] = value;
+                } else {
+                    params[key] = trimmed.slice(0, key.startsWith('utm_') ? 255 : 512);
+                }
+            }
+            frame.contentWindow.postMessage({
+                source: 'ht-embed-host', type: 'campaign', id: event.data.id, params,
+            }, SITE_BASE);
+            return;
+        }
+
+        if (event.data.type !== 'resize') return;
         const height = event.data.height;
         if (typeof height !== 'number' || !Number.isFinite(height) || height <= 0 || height > MAX_HEIGHT) {
             return;
         }
 
-        for (const frame of frames) {
-            if (frame.contentWindow === event.source) {
-                if (isCollapsed(frame)) return;
-                const nextHeight = `${Math.max(MIN_HEIGHT, Math.round(height))}px`;
-                if (frame.style.height !== nextHeight) frame.style.height = nextHeight;
-                return;
-            }
-        }
+        if (isCollapsed(frame)) return;
+        const nextHeight = `${Math.max(MIN_HEIGHT, Math.round(height))}px`;
+        if (frame.style.height !== nextHeight) frame.style.height = nextHeight;
     }
 
-    window.addEventListener('message', handleResize);
+    window.addEventListener('message', handleMessage);
     const api = { init };
     window[REGISTRY_KEY] = api;
     window.HalalTicketinCheckout = api;

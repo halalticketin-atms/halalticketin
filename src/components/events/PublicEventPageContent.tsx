@@ -47,10 +47,14 @@ import {
     SelectValue,
 } from "@/components/ui/select";
 import { useTrackingConsentRequirement } from '@/hooks/useMarketingConsentRequirement';
+import { useCampaignAttribution } from '@/hooks/useCampaignAttribution';
 import { useCookieConsent } from '@/context/cookie-consent-context';
+import { getPurchaseConsentTokens, readBrowserConsentPreferences } from '@/lib/consent';
+import { embedPurchaseAccountMarker, submitEmbedPurchaseHandoff } from '@/lib/embed-purchase-handoff';
 import { getMetaTrackingContext } from '@/lib/meta-tracking';
-import { captureUtmParams, getStoredUtmParams } from '@/lib/utm-tracking';
-import { createMarketingTracker, type MarketingTicketItem } from '@/lib/marketing-tracking';
+import { isCampaignLanding } from '@/lib/utm-tracking';
+import { createMarketingTracker, type MarketingEventName, type MarketingEventPayload, type MarketingTicketItem } from '@/lib/marketing-tracking';
+import { configureGoogleTagDestination, getGoogleAnalyticsAttribution, googlePageLocation } from '@/lib/marketing-tracking/google-tag';
 import type { EventRecord, PublicEventRecord, PublicTicketRecord, TicketRecord } from '@/lib/events-api';
 import { contactOrganizerByEventSlug, joinEventWaitlist } from '@/lib/events-api';
 import { handleCheckout, CartItem, validatePromoCode, ValidatePromoResult, fetchUnlockedTickets, getCheckoutQuote, type CheckoutQuoteResponse, type TicketAttendeePayload } from '@/lib/checkout-api';
@@ -71,7 +75,7 @@ import { ShareDialog } from '@/components/share/ShareDialog';
 import { AddToCalendarButton } from '@/components/events/AddToCalendarButton';
 import { absoluteUrl } from '@/lib/seo';
 import { toast } from '@/lib/notifications';
-import { getAuthToken } from '@/lib/api';
+import { getAuthIdentityRevision, getAuthToken } from '@/lib/api';
 import { hasCoordinatePair } from '@/lib/event-location-validation';
 import {
     buildTicketAttendeesWithBuyerAsFirst,
@@ -100,6 +104,10 @@ const INITIATE_CHECKOUT_QUOTE_WAIT_MS = 2000;
 const subscribeToHydration = () => () => {};
 const hydratedSnapshot = () => true;
 const serverHydrationSnapshot = () => false;
+const isUnder18 = (value: string | number) => {
+    const age = Number(value);
+    return String(value).trim() !== '' && Number.isInteger(age) && age >= 0 && age < 18;
+};
 
 interface PublicEventPageContentProps {
     event: EventLike | null;
@@ -107,6 +115,7 @@ interface PublicEventPageContentProps {
     isLoading: boolean;
     error: string | null;
     isPreview?: boolean;
+    trackingPageReady?: boolean;
     organizerNameOverride?: string | null;
     embedMode?: 'checkout' | 'full';
     embedShowDetails?: boolean;
@@ -494,6 +503,7 @@ function PublicEventPageBody({
     isLoading,
     error,
     isPreview = false,
+    trackingPageReady = true,
     organizerNameOverride = null,
     embedMode = 'full',
     embedShowDetails = true,
@@ -530,17 +540,14 @@ function PublicEventPageBody({
         [safeTickets],
     );
     const { rates } = useExchangeRates();
-    const { analyticsAllowed, marketingAllowed } = useCookieConsent();
-    const marketingTracker = useMemo(
-        () => createMarketingTracker({ analyticsAllowed, marketingAllowed }),
-        [analyticsAllowed, marketingAllowed],
-    );
+    const { analyticsAllowed, marketingAllowed, consentReady, setBuyerTrackingBlocked, confirmBuyerTrackingBlocked } = useCookieConsent();
     const eventPixelId =
         !isPreview && event && 'metaPixelId' in event ? event.metaPixelId : null;
     const eventTracking = !isPreview && event && 'tracking' in event ? event.tracking : null;
     const googleAnalyticsMeasurementId = eventTracking?.googleAnalyticsMeasurementId ?? null;
     const tiktokPixelId = eventTracking?.tiktokPixelId ?? null;
     const googleAdsTarget = eventTracking?.googleAds ?? null;
+    const hasGoogleAdsAttribution = Boolean(googleAdsTarget?.conversionId || eventTracking?.googleAnalyticsServerPurchase);
     const trackingProviderTargets = useMemo(
         () => ({
             metaPixelId: eventPixelId,
@@ -614,11 +621,6 @@ function PublicEventPageBody({
     const [waitlistMessage, setWaitlistMessage] = useState<string | null>(null);
     const [waitlistError, setWaitlistError] = useState<string | null>(null);
 
-    useTrackingConsentRequirement({
-        analyticsNeeded: Boolean(googleAnalyticsMeasurementId),
-        marketingNeeded: Boolean(eventPixelId || tiktokPixelId || eventTracking?.googleAds),
-        source: isCheckoutOpen ? 'checkout' : 'event_page',
-    });
     const [contactName, setContactName] = useState('');
     const [contactEmail, setContactEmail] = useState('');
     const [contactMessage, setContactMessage] = useState('');
@@ -633,6 +635,42 @@ function PublicEventPageBody({
     const [attendeeName, setAttendeeName] = useState('');
     const [attendeeEmail, setAttendeeEmail] = useState('');
     const [attendeeAge, setAttendeeAge] = useState('');
+    const editedBuyerAge = useRef<string | null>(null);
+    const [restoredDraftEventId, setRestoredDraftEventId] = useState<string | null>(null);
+    const accountAge = user?.dateOfBirth
+        ? differenceInYears(new Date(renderTime), new Date(user.dateOfBirth))
+        : null;
+    const knownMinor = isUnder18(attendeeAge) || (accountAge !== null && isUnder18(accountAge));
+    const isPublicEvent = Boolean(!isPreview && event?.organizerId);
+    const trackingReady = trackingPageReady && isPublicEvent && consentReady && !auth?.isLoading && restoredDraftEventId === event?.id;
+    const eventAnalyticsAllowed = trackingReady && !knownMinor && analyticsAllowed;
+    const eventMarketingAllowed = trackingReady && !knownMinor && marketingAllowed;
+    const marketingTracker = useMemo(
+        () => createMarketingTracker({ analyticsAllowed: eventAnalyticsAllowed, marketingAllowed: eventMarketingAllowed }),
+        [eventAnalyticsAllowed, eventMarketingAllowed],
+    );
+    const campaignPermissions = useMemo(() => ({
+        analytics: eventAnalyticsAllowed,
+        meta: eventMarketingAllowed && Boolean(eventPixelId),
+        tiktok: eventMarketingAllowed && Boolean(tiktokPixelId),
+        googleAds: eventMarketingAllowed && hasGoogleAdsAttribution,
+    }), [eventAnalyticsAllowed, eventMarketingAllowed, eventPixelId, hasGoogleAdsAttribution, tiktokPixelId]);
+    const locationKey = hasHydrated ? `${window.location.pathname}${window.location.search}` : null;
+    const { campaign, ready: campaignReady } = useCampaignAttribution(
+        isPublicEvent ? event?.organizerId ?? null : null, locationKey, isEmbedCheckout, campaignPermissions,
+    );
+    useTrackingConsentRequirement({
+        analyticsNeeded: trackingReady && !knownMinor && Boolean(
+            googleAnalyticsMeasurementId || isEmbedCheckout ||
+            (hasHydrated && isCampaignLanding(window.location.search)),
+        ),
+        marketingNeeded: trackingReady && !knownMinor && Boolean(eventPixelId || tiktokPixelId || hasGoogleAdsAttribution),
+        source: isCheckoutOpen ? 'checkout' : 'event_page',
+    });
+    useEffect(() => {
+        setBuyerTrackingBlocked(knownMinor);
+        return () => setBuyerTrackingBlocked(false);
+    }, [knownMinor, setBuyerTrackingBlocked]);
     const [attendeeGender, setAttendeeGender] = useState('');
     const [promoCode, setPromoCode] = useState('');
     const [isProcessing, setIsProcessing] = useState(false);
@@ -652,7 +690,6 @@ function PublicEventPageBody({
     const quoteRequestIdRef = useRef(0);
     const promoValidationSignatureRef = useRef<string | null>(null);
     const donationDebounceRef = useRef<number | null>(null);
-    const initiateCheckoutTimeoutRef = useRef<number | null>(null);
     const previousBuyerAsFirstAttendeeRef = useRef<CheckoutBuyerAttendeeCoreDetails | null>(null);
     const [pendingInitiateCheckout, setPendingInitiateCheckout] = useState<{
         signature: string;
@@ -922,7 +959,6 @@ function PublicEventPageBody({
 
     // --- Checkout Draft Persistence ---
     const DRAFT_KEY = event?.id ? `checkout_draft_${event.id}` : null;
-    const INITIATE_CHECKOUT_STORAGE_KEY = event?.id ? `ht_initiate_checkout:${event.id}` : null;
     const DRAFT_EXPIRY_MS = 30 * 60 * 1000; // 30 minutes
 
     // Restore draft from sessionStorage on mount
@@ -955,8 +991,9 @@ function PublicEventPageBody({
             if (draft.attendeeGender && !attendeeGender) {
                 setAttendeeGender(draft.attendeeGender);
             }
-            if (draft.attendeeAge && !attendeeAge) {
+            if (typeof draft.attendeeAge === 'string' && draft.attendeeAge && !attendeeAge) {
                 setAttendeeAge(draft.attendeeAge);
+                if (isUnder18(draft.attendeeAge)) confirmBuyerTrackingBlocked(true);
             }
             if (draft.ticketAttendees && ticketAttendees.length === 0) {
                 setTicketAttendees(
@@ -991,6 +1028,8 @@ function PublicEventPageBody({
             }
         } catch {
             // Ignore parse errors
+        } finally {
+            setRestoredDraftEventId(event.id);
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [DRAFT_KEY, event?.id]);
@@ -1028,27 +1067,6 @@ function PublicEventPageBody({
             sessionStorage.removeItem(DRAFT_KEY);
         }
     };
-
-    const wasInitiateCheckoutTracked = useCallback((signature: string) => {
-        try {
-            const stored = sessionStorage.getItem(INITIATE_CHECKOUT_STORAGE_KEY ?? '');
-            const parsed = stored ? (JSON.parse(stored) as string[]) : [];
-            return Array.isArray(parsed) && parsed.includes(signature);
-        } catch {
-            return false;
-        }
-    }, [INITIATE_CHECKOUT_STORAGE_KEY]);
-
-    const markInitiateCheckoutTracked = useCallback((signature: string) => {
-        try {
-            const stored = sessionStorage.getItem(INITIATE_CHECKOUT_STORAGE_KEY ?? '');
-            const parsed = stored ? (JSON.parse(stored) as string[]) : [];
-            const next = Array.isArray(parsed) ? [...new Set([...parsed, signature])] : [signature];
-            sessionStorage.setItem(INITIATE_CHECKOUT_STORAGE_KEY ?? '', JSON.stringify(next));
-        } catch {
-            // Ignore sessionStorage errors.
-        }
-    }, [INITIATE_CHECKOUT_STORAGE_KEY]);
 
     // Helper to get effective price (early bird or regular)
     const getEffectivePrice = useCallback((t: TicketLike) => {
@@ -1149,8 +1167,6 @@ function PublicEventPageBody({
     const hasSelections = totalTickets > 0 || resolvedDonationAmount > 0;
     const itemCountForTracking = totalTickets + (resolvedDonationAmount > 0 ? 1 : 0);
     const isDonationQuotePending = donationAmount !== donationQuoteAmount;
-    const addToCartTimeoutRef = useRef<number | null>(null);
-    const lastAddToCartSignatureRef = useRef<string | null>(null);
 
     const cooldownRemaining = quoteCooldownUntil
         ? Math.max(0, Math.ceil((quoteCooldownUntil - Date.now()) / 1000))
@@ -1200,6 +1216,31 @@ function PublicEventPageBody({
         }
     }, [forcePerTicket, useSharedInfo]);
 
+    const currencyCode = event?.currency || safeTickets[0]?.currency || 'GBP';
+    const trackingPayload = useMemo<MarketingEventPayload>(() => ({
+        providerTargets: trackingProviderTargets,
+        organizerId: event?.organizerId,
+        publicEventId: event?.id,
+        publicEventTitle: event?.title,
+        currency: currencyCode,
+        campaignParams: campaign.utm,
+        googleClickIds: {
+            gclid: campaign.clicks.gclid,
+            gbraid: campaign.clicks.gbraid,
+            wbraid: campaign.clicks.wbraid,
+        },
+    }), [campaign, currencyCode, event?.id, event?.organizerId, event?.title, trackingProviderTargets]);
+
+    const trackTicketsAdded = (item: MarketingTicketItem) => {
+        if (!hasTrackingProviderTarget || !marketingTracker.canTrack) return;
+        marketingTracker.trackMarketingEvent('tickets_added', {
+            ...trackingPayload,
+            value: Number((item.unitPrice * item.quantity).toFixed(2)),
+            numItems: item.quantity,
+            items: [item],
+        });
+    };
+
     const handleQuantityChange = (ticketId: string, quantity: number) => {
         const soldOutState = soldOutStateByTicketId.get(ticketId);
         if (soldOutState?.isSoldOut) {
@@ -1216,6 +1257,16 @@ function PublicEventPageBody({
             return;
         }
 
+        const addedQuantity = quantity - (ticketQuantities[ticketId] ?? 0);
+        const ticket = [...regularTickets, ...regularUnlockedTickets].find((item) => item.id === ticketId);
+        if (ticket && addedQuantity > 0) {
+            trackTicketsAdded({
+                ticketTypeId: ticketId,
+                ticketName: ticket.name,
+                quantity: addedQuantity,
+                unitPrice: getEffectivePrice(ticket),
+            });
+        }
         setTicketQuantities(prev => ({
             ...prev,
             [ticketId]: quantity
@@ -1251,6 +1302,14 @@ function PublicEventPageBody({
             return;
         }
         const clamped = Math.min(Math.max(amount, 0), maxDonationAmount);
+        if (donationTicket && clamped > 0 && (donationAmount ?? 0) <= 0) {
+            trackTicketsAdded({
+                ticketTypeId: donationTicket.id,
+                ticketName: donationTicket.name,
+                quantity: 1,
+                unitPrice: clamped,
+            });
+        }
         setDonationAmount(clamped);
         setPromoError(null);
     };
@@ -1489,7 +1548,6 @@ function PublicEventPageBody({
 
     // Calculate final total after discount
     const appliedPromoDiscountAmount = appliedPromo?.discountAmount ? parseFloat(appliedPromo.discountAmount) : 0;
-    const currencyCode = event?.currency || safeTickets[0]?.currency || 'GBP';
     const currencySymbol = getCurrencySymbol(currencyCode);
     const maxDonationAmount = useMemo(() => {
         const rate = rates[currencyCode.toUpperCase()] ?? 1;
@@ -1528,93 +1586,59 @@ function PublicEventPageBody({
         return notes;
     }, [currencyCode, event, regularTickets, regularUnlockedTickets]);
 
-    // UTM labels are aggregate campaign identifiers, not personal data, so
-    // they are captured without a consent gate for order attribution.
-    useEffect(() => {
-        captureUtmParams();
-    }, []);
+    const trackedEvents = useRef(new Map<string, { analytics: boolean; marketing: boolean }>());
+    const trackedPage = useRef<string | null>(null);
+    const trackOnceByConsent = useCallback((key: string, names: MarketingEventName[], payload: MarketingEventPayload) => {
+        if (!hasTrackingProviderTarget || !campaignReady) return;
 
-    useEffect(() => {
-        if (!hasTrackingProviderTarget) {
-            return;
-        }
+        const previous = trackedEvents.current.get(key);
+        const sendAnalytics = eventAnalyticsAllowed && !previous?.analytics;
+        const sendMarketing = eventMarketingAllowed && !previous?.marketing;
+        if (!sendAnalytics && !sendMarketing) return;
 
-        marketingTracker.trackMarketingEvent('page_viewed', {
-            providerTargets: trackingProviderTargets,
-            pagePath: typeof window !== 'undefined' ? window.location.pathname : null,
+        trackedEvents.current.set(key, {
+            analytics: Boolean(previous?.analytics || sendAnalytics),
+            marketing: Boolean(previous?.marketing || sendMarketing),
         });
-
-        marketingTracker.trackMarketingEvent('event_viewed', {
-            providerTargets: trackingProviderTargets,
-            organizerId: event?.organizerId,
-            publicEventId: event?.id,
-            publicEventTitle: event?.title,
-            currency: currencyCode,
-        });
-    }, [hasTrackingProviderTarget, event?.id, event?.organizerId, event?.title, currencyCode, marketingTracker, trackingProviderTargets]);
-
-    useEffect(() => {
-        if (!hasSelections || cartItems.length === 0) {
-            lastAddToCartSignatureRef.current = null;
-            return;
-        }
-
-        if (!hasTrackingProviderTarget || isDonationQuotePending) {
-            return;
-        }
-
-        const signature = JSON.stringify({
-            items: cartItems.map((item) => ({
-                id: item.ticket.id,
-                quantity: item.quantity,
-                subtotal: Number(item.subtotal.toFixed(2))
-            })),
-            currency: currencyCode
-        });
-
-        if (signature === lastAddToCartSignatureRef.current) {
-            return;
-        }
-
-        if (addToCartTimeoutRef.current !== null) {
-            window.clearTimeout(addToCartTimeoutRef.current);
-        }
-
-        addToCartTimeoutRef.current = window.setTimeout(() => {
-            marketingTracker.trackMarketingEvent('tickets_added', {
-                providerTargets: trackingProviderTargets,
-                organizerId: event?.organizerId,
-                publicEventId: event?.id,
-                publicEventTitle: event?.title,
-                value: Number(totalAmount.toFixed(2)),
-                currency: currencyCode,
-                numItems: itemCountForTracking,
-                items: buildMarketingTicketItems(cartItems, getCartItemUnitPrice),
+        for (const name of names) {
+            marketingTracker.trackMarketingEvent(name, {
+                ...payload,
+                providerTargets: {
+                    googleAnalyticsMeasurementId: sendAnalytics ? trackingProviderTargets.googleAnalyticsMeasurementId : null,
+                    metaPixelId: sendMarketing ? trackingProviderTargets.metaPixelId : null,
+                    tiktokPixelId: sendMarketing ? trackingProviderTargets.tiktokPixelId : null,
+                    googleAds: sendMarketing ? trackingProviderTargets.googleAds : null,
+                },
+                suppressDataLayer: Boolean(previous?.analytics || previous?.marketing),
             });
+        }
+    }, [campaignReady, eventAnalyticsAllowed, eventMarketingAllowed, hasTrackingProviderTarget, marketingTracker, trackingProviderTargets]);
 
-            lastAddToCartSignatureRef.current = signature;
-        }, 1200);
+    useEffect(() => {
+        if (!event?.id || !locationKey) return;
+        const page = `${event.id}:${locationKey}`;
+        if (trackedPage.current !== page) {
+            trackedEvents.current.clear();
+            trackedPage.current = page;
+        }
+        trackOnceByConsent('view', ['page_viewed', 'event_viewed'], {
+            ...trackingPayload,
+            pagePath: window.location.pathname,
+        });
+    }, [event?.id, locationKey, trackOnceByConsent, trackingPayload]);
 
-        return () => {
-            if (addToCartTimeoutRef.current !== null) {
-                window.clearTimeout(addToCartTimeoutRef.current);
-            }
-        };
-    }, [
-        cartItems,
-        currencyCode,
-        event?.id,
-        event?.organizerId,
-        event?.title,
-        getCartItemUnitPrice,
-        hasSelections,
-        hasTrackingProviderTarget,
-        isDonationQuotePending,
-        itemCountForTracking,
-        marketingTracker,
-        trackingProviderTargets,
-        totalAmount,
-    ]);
+    useEffect(() => {
+        if (!campaignReady || !eventAnalyticsAllowed || !eventMarketingAllowed ||
+            !googleAnalyticsMeasurementId || !eventTracking?.googleAnalyticsServerPurchase) return;
+
+        const consent = { analyticsAllowed: true, marketingAllowed: true };
+        configureGoogleTagDestination(
+            googleAnalyticsMeasurementId,
+            consent,
+            googlePageLocation(trackingPayload.campaignParams, trackingPayload.googleClickIds, consent),
+        );
+    }, [campaignReady, eventAnalyticsAllowed, eventMarketingAllowed, eventTracking?.googleAnalyticsServerPurchase,
+        googleAnalyticsMeasurementId, trackingPayload.campaignParams, trackingPayload.googleClickIds]);
 
     const hasOrganizerFeeOverride = useMemo(() => {
         if (!event || cartItems.length === 0) {
@@ -1725,35 +1749,13 @@ function PublicEventPageBody({
     }, [activeQuote, initiateCheckoutSignature, isDonationQuotePending, quoteSignature]);
 
     const sendInitiateCheckout = useCallback((signature: string, value: number) => {
-        if (!hasTrackingProviderTarget) {
-            return;
-        }
-
-        marketingTracker.trackMarketingEvent('checkout_started', {
-            providerTargets: trackingProviderTargets,
-            organizerId: event?.organizerId,
-            publicEventId: event?.id,
-            publicEventTitle: event?.title,
+        trackOnceByConsent(`checkout:${signature}`, ['checkout_started'], {
+            ...trackingPayload,
             value: Number(value.toFixed(2)),
-            currency: currencyCode,
             numItems: itemCountForTracking,
             items: buildMarketingTicketItems(cartItems, getCartItemUnitPrice),
         });
-        markInitiateCheckoutTracked(signature);
-        setPendingInitiateCheckout(null);
-    }, [
-        cartItems,
-        currencyCode,
-        event?.id,
-        event?.organizerId,
-        event?.title,
-        getCartItemUnitPrice,
-        hasTrackingProviderTarget,
-        itemCountForTracking,
-        markInitiateCheckoutTracked,
-        marketingTracker,
-        trackingProviderTargets,
-    ]);
+    }, [cartItems, getCartItemUnitPrice, itemCountForTracking, trackOnceByConsent, trackingPayload]);
 
     const handleOpenCheckout = useCallback(() => {
         if (isPreview) {
@@ -1766,76 +1768,52 @@ function PublicEventPageBody({
         }
 
         const signature = initiateCheckoutSignature;
-        if (hasTrackingProviderTarget && signature && itemCountForTracking > 0 && !wasInitiateCheckoutTracked(signature)) {
-            const quotedTotal = getFreshInitiateCheckoutTotal(signature);
-            if (quotedTotal !== null) {
-                sendInitiateCheckout(signature, quotedTotal);
-            } else {
-                setPendingInitiateCheckout({
-                    signature,
-                    fallbackValue: Number(totalAmount.toFixed(2)),
-                });
-            }
+        if (hasTrackingProviderTarget && signature && itemCountForTracking > 0) {
+            setPendingInitiateCheckout({ signature, fallbackValue: Number(totalAmount.toFixed(2)) });
         }
-
         setIsCheckoutOpen(true);
     }, [
-        getFreshInitiateCheckoutTotal,
         hasTrackingProviderTarget,
         initiateCheckoutSignature,
         isPreview,
         isPromoCheckoutBlocked,
         itemCountForTracking,
         promoCheckoutBlockMessage,
-        sendInitiateCheckout,
         totalAmount,
-        wasInitiateCheckoutTracked,
     ]);
 
     useEffect(() => {
-        if (!pendingInitiateCheckout || !hasTrackingProviderTarget || itemCountForTracking <= 0) {
+        if (!isCheckoutOpen || !pendingInitiateCheckout || !campaignReady || !marketingTracker.canTrack ||
+            !hasTrackingProviderTarget || pendingInitiateCheckout.signature !== initiateCheckoutSignature || itemCountForTracking <= 0) {
             return;
         }
 
-        if (wasInitiateCheckoutTracked(pendingInitiateCheckout.signature)) {
-            setPendingInitiateCheckout(null);
-            return;
-        }
+        const signature = pendingInitiateCheckout.signature;
+        const alreadyTracked = trackedEvents.current.get(`checkout:${signature}`);
+        if (!(eventAnalyticsAllowed && !alreadyTracked?.analytics) && !(eventMarketingAllowed && !alreadyTracked?.marketing)) return;
 
-        if (pendingInitiateCheckout.signature !== initiateCheckoutSignature) {
-            setPendingInitiateCheckout(null);
-            return;
-        }
-
-        const quotedTotal = getFreshInitiateCheckoutTotal(pendingInitiateCheckout.signature);
+        const quotedTotal = getFreshInitiateCheckoutTotal(signature);
         if (quotedTotal !== null) {
-            sendInitiateCheckout(pendingInitiateCheckout.signature, quotedTotal);
+            sendInitiateCheckout(signature, quotedTotal);
             return;
         }
 
-        if (initiateCheckoutTimeoutRef.current !== null) {
-            window.clearTimeout(initiateCheckoutTimeoutRef.current);
-        }
-
-        initiateCheckoutTimeoutRef.current = window.setTimeout(() => {
-            sendInitiateCheckout(pendingInitiateCheckout.signature, pendingInitiateCheckout.fallbackValue);
-            initiateCheckoutTimeoutRef.current = null;
+        const timeout = window.setTimeout(() => {
+            sendInitiateCheckout(signature, pendingInitiateCheckout.fallbackValue);
         }, INITIATE_CHECKOUT_QUOTE_WAIT_MS);
-
-        return () => {
-            if (initiateCheckoutTimeoutRef.current !== null) {
-                window.clearTimeout(initiateCheckoutTimeoutRef.current);
-                initiateCheckoutTimeoutRef.current = null;
-            }
-        };
+        return () => window.clearTimeout(timeout);
     }, [
+        campaignReady,
+        eventAnalyticsAllowed,
+        eventMarketingAllowed,
         getFreshInitiateCheckoutTotal,
         hasTrackingProviderTarget,
         initiateCheckoutSignature,
+        isCheckoutOpen,
         itemCountForTracking,
+        marketingTracker.canTrack,
         pendingInitiateCheckout,
         sendInitiateCheckout,
-        wasInitiateCheckoutTracked,
     ]);
     const quoteStatusMessage = isRateLimited
         ? `Too many requests. Retrying in ${cooldownRemaining}s.`
@@ -2124,10 +2102,22 @@ function PublicEventPageBody({
 
     const handleBuyerAgeChange = (value: string) => {
         const previousAgeError = getBuyerAgeError(attendeeAge);
+        const enteredMinorAge = isUnder18(value);
+        const accountIsMinor = accountAge !== null && isUnder18(accountAge);
+        editedBuyerAge.current = value;
+        setBuyerTrackingBlocked(enteredMinorAge || accountIsMinor);
         setAttendeeAge(value);
         if (!getBuyerAgeError(value)) {
             clearCheckoutErrorIfMatching(previousAgeError);
         }
+    };
+
+    const confirmEditedBuyerAge = () => {
+        const value = editedBuyerAge.current;
+        editedBuyerAge.current = null;
+        if (value === null || !isValidCheckoutAttendeeAge(value, 0)) return;
+        if (accountAge !== null && isUnder18(accountAge) && !isUnder18(value)) return;
+        confirmBuyerTrackingBlocked(isUnder18(value));
     };
 
     const handleTicketAttendeeAgeChange = (value: string) => {
@@ -2163,6 +2153,7 @@ function PublicEventPageBody({
         }
         setCheckoutError(null);
         setHasAttemptedSubmit(false);
+        if (stepType === 'buyer') confirmEditedBuyerAge();
         if (stepType === 'buyer' && requiresPerTicket) {
             const buyerDetails: CheckoutBuyerAttendeeCoreDetails = {
                 name: attendeeName.trim(),
@@ -2271,6 +2262,70 @@ function PublicEventPageBody({
         }
 
         const buyerAgeNumber = Number(attendeeAge);
+        const buyerCanBeTracked = !knownMinor && buyerAgeNumber >= 18;
+        const buyerUserId = user?.id;
+        const readBuyerTrackingSession = () => {
+            try {
+                const token = getAuthToken();
+                const identity = getAuthIdentityRevision();
+                if (buyerUserId ? token && auth?.verifiedIdentityRevision === identity : !token) {
+                    return { token: token ?? undefined, identity };
+                }
+            } catch {
+                // Booking remains available if the session cannot be verified.
+            }
+            return null;
+        };
+        const requestedConsent = {
+            analytics: buyerCanBeTracked && eventAnalyticsAllowed,
+            marketing: buyerCanBeTracked && eventMarketingAllowed && (campaignPermissions.meta || campaignPermissions.tiktok || campaignPermissions.googleAds),
+        };
+        const trackingSession = requestedConsent.analytics || requestedConsent.marketing ? readBuyerTrackingSession() : null;
+        const initialGrant = trackingSession ? getPurchaseConsentTokens(requestedConsent, buyerUserId) : {};
+        const isFramedCheckout = isEmbedCheckout && window.top !== window;
+        let ga4Attribution: Awaited<ReturnType<typeof getGoogleAnalyticsAttribution>>;
+        if (initialGrant.analyticsConsentToken && googleAnalyticsMeasurementId && (isFramedCheckout || eventTracking?.googleAnalyticsServerPurchase)) {
+            ga4Attribution = await getGoogleAnalyticsAttribution(googleAnalyticsMeasurementId).catch(() => undefined);
+        }
+        const readActiveGrant = () => {
+            if (!trackingSession) return {};
+            const currentSession = readBuyerTrackingSession();
+            if (!currentSession || currentSession.identity !== trackingSession.identity) return {};
+            const latest = readBrowserConsentPreferences();
+            if (!latest || latest.accountUserId !== buyerUserId) return {};
+            return {
+                accessToken: currentSession.token,
+                analyticsConsentToken: latest.analyticsConsentToken === initialGrant.analyticsConsentToken
+                    ? initialGrant.analyticsConsentToken : undefined,
+                marketingConsentToken: latest.marketingConsentToken === initialGrant.marketingConsentToken
+                    ? initialGrant.marketingConsentToken : undefined,
+            };
+        };
+        const { accessToken: buyerAccessToken, analyticsConsentToken, marketingConsentToken } = readActiveGrant();
+        const analyticsConsent = Boolean(analyticsConsentToken);
+        const marketingConsent = Boolean(marketingConsentToken);
+        const organizerId = event.organizerId;
+        const googleAdsPurchase = Boolean(
+            googleAdsTarget?.conversionId && googleAdsTarget.purchaseConversionLabel && !eventTracking?.googleAnalyticsServerPurchase,
+        );
+        const handoffAnalytics = analyticsConsent && Boolean(googleAnalyticsMeasurementId);
+        const handoffMarketing = marketingConsent && (campaignPermissions.meta || campaignPermissions.tiktok || googleAdsPurchase);
+        const embedPurchaseHandoff = isFramedCheckout && organizerId && (handoffAnalytics || handoffMarketing)
+            ? async (orderId: string, checkoutUrl?: string, orderAccessToken?: string) => {
+                const accountMarker = buyerUserId ? await embedPurchaseAccountMarker(orderId, buyerUserId) : undefined;
+                if (buyerUserId && !accountMarker) return false;
+                const latest = readActiveGrant();
+                return submitEmbedPurchaseHandoff({
+                    orderId,
+                    organizerId,
+                    accountMarker,
+                    analytics: handoffAnalytics && analyticsConsentToken === latest.analyticsConsentToken,
+                    marketing: handoffMarketing && marketingConsentToken === latest.marketingConsentToken,
+                    campaignParams: campaign.utm,
+                    googleClickIds: googleAdsPurchase ? trackingPayload.googleClickIds : undefined,
+                    ga4Attribution,
+                }, checkoutUrl, orderAccessToken);
+            } : undefined;
 
         const ticketAttendeePayload: TicketAttendeePayload[] | undefined = requiresPerTicket
             ? ticketAttendees.map((attendee) => serializeCheckoutTicketAttendee(attendee))
@@ -2288,14 +2343,27 @@ function PublicEventPageBody({
                 ticketAttendees: ticketAttendeePayload,
                 promoCode: appliedPromo?.code || undefined,
                 tracking: {
-                    ...getMetaTrackingContext(marketingAllowed, {
-                        meta: Boolean(eventPixelId),
-                        tiktok: Boolean(tiktokPixelId),
-                    }),
-                    ...getStoredUtmParams(),
+                    analyticsConsent,
+                    marketingConsent,
+                    analyticsConsentToken,
+                    marketingConsentToken,
+                    ...(analyticsConsent
+                        ? {
+                            ga4Attribution: eventTracking?.googleAnalyticsServerPurchase ? ga4Attribution : undefined,
+                            utmSource: campaign.utm.utm_source,
+                            utmMedium: campaign.utm.utm_medium,
+                            utmCampaign: campaign.utm.utm_campaign,
+                        }
+                        : {}),
+                    ...getMetaTrackingContext(marketingConsent, campaignPermissions, campaign.clicks),
                 },
             },
-            { redirectTarget: isEmbedCheckout ? 'top' : 'self', accessCode: accessCode ?? undefined },
+            {
+                redirectTarget: isEmbedCheckout ? 'top' : 'self',
+                accessCode: accessCode ?? undefined,
+                accessToken: analyticsConsent || marketingConsent ? buyerAccessToken : undefined,
+                embedPurchaseHandoff,
+            },
         );
 
         if (!result.success) {
@@ -2324,26 +2392,14 @@ function PublicEventPageBody({
             return;
         }
 
-        if (!result.isFreeOrder && result.checkoutUrl && hasTrackingProviderTarget) {
-            marketingTracker.trackMarketingEvent('payment_info_submitted', {
-                providerTargets: trackingProviderTargets,
-                organizerId: event.organizerId,
-                publicEventId: event.id,
-                publicEventTitle: event.title,
-                value: Number((activeQuote?.total ?? totalAmount).toFixed(2)),
-                currency: currencyCode,
-                numItems: itemCountForTracking,
-                items: buildMarketingTicketItems(cartItems, getCartItemUnitPrice),
-            });
-        }
-
         // If free order, redirect to success
         if (result.isFreeOrder && result.orderId) {
             clearDraft(); // Clear saved form draft
+            if (await embedPurchaseHandoff?.(result.orderId, undefined, result.orderAccessToken)) return;
             const successParams = new URLSearchParams({ order_id: result.orderId });
             const proofFragment = result.orderAccessToken
                 ? `#access=${encodeURIComponent(result.orderAccessToken)}` : '';
-            const successUrl = `/checkout/success?${successParams.toString()}${proofFragment}`;
+            const successUrl = new URL(`/checkout/success?${successParams.toString()}${proofFragment}`, window.location.origin).href;
             if (isEmbedCheckout && window.top) {
                 window.top.location.href = successUrl;
             } else {
@@ -3642,6 +3698,7 @@ function PublicEventPageBody({
                                                             max="120"
                                                             value={attendeeAge}
                                                             onChange={(e) => handleBuyerAgeChange(e.target.value)}
+                                                            onBlur={confirmEditedBuyerAge}
                                                             disabled={isProcessing}
                                                             className={cn("h-10 bg-muted/30 border-input/60 focus:bg-background transition-colors", hasAttemptedSubmit && !isValidCheckoutAttendeeAge(attendeeAge, minimumAttendeeAge) && "border-destructive ring-1 ring-destructive/30")}
                                                         />

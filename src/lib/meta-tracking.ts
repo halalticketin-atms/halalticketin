@@ -1,7 +1,8 @@
 'use client';
 
+import type { CampaignClickIds } from './utm-tracking';
+
 export interface MetaTrackingContext {
-    marketingConsent: boolean;
     fbp?: string;
     fbc?: string;
     fbclid?: string;
@@ -16,33 +17,10 @@ export interface CheckoutTrackingTargets {
 }
 
 const readCookieValue = (name: string): string | undefined => {
-    if (typeof document === 'undefined') {
-        return undefined;
-    }
-
+    if (typeof document === 'undefined') return undefined;
     try {
-        const cookieValue = document.cookie;
-        const cookies = cookieValue ? cookieValue.split('; ') : [];
-        for (const cookie of cookies) {
-            if (cookie.startsWith(`${name}=`)) {
-                return cookie.substring(name.length + 1);
-            }
-        }
-    } catch {
-        return undefined;
-    }
-
-    return undefined;
-};
-
-const readUrlParam = (name: string): string | undefined => {
-    if (typeof window === 'undefined') {
-        return undefined;
-    }
-    try {
-        const params = new URLSearchParams(window.location.search);
-        const value = params.get(name);
-        return value || undefined;
+        const cookie = document.cookie.split('; ').find((value) => value.startsWith(`${name}=`));
+        return cookie?.slice(name.length + 1);
     } catch {
         return undefined;
     }
@@ -51,29 +29,20 @@ const readUrlParam = (name: string): string | undefined => {
 export const getMetaTrackingContext = (
     marketingConsent: boolean,
     targets: CheckoutTrackingTargets,
+    clicks: CampaignClickIds,
 ): MetaTrackingContext => {
-    const metaAllowed = marketingConsent && targets.meta;
-    const tiktokAllowed = marketingConsent && targets.tiktok;
+    if (!marketingConsent || (!targets.meta && !targets.tiktok)) return {};
 
-    if (!metaAllowed && !tiktokAllowed) {
-        return { marketingConsent: false };
-    }
-
+    const { fbclid, fbclidObservedAt } = clicks;
     return {
-        marketingConsent: true,
-        ...(metaAllowed
-            ? {
-                  fbp: readCookieValue('_fbp'),
-                  fbc: readCookieValue('_fbc'),
-                  fbclid: readUrlParam('fbclid'),
-              }
-            : {}),
-        ...(tiktokAllowed
-            ? {
-                  ttclid: readUrlParam('ttclid'),
-                  ttp: readCookieValue('_ttp'),
-              }
-            : {}),
-        eventSourceUrl: typeof window !== 'undefined' ? window.location.href : undefined
+        ...(targets.meta ? {
+            fbp: readCookieValue('_fbp'),
+            fbclid,
+            ...(fbclid && fbclidObservedAt ? { fbc: `fb.1.${fbclidObservedAt}.${fbclid}` } : {}),
+        } : {}),
+        ...(targets.tiktok ? { ttclid: clicks.ttclid, ttp: readCookieValue('_ttp') } : {}),
+        eventSourceUrl: typeof window !== 'undefined'
+            ? `${window.location.origin}${window.location.pathname}`
+            : undefined,
     };
 };

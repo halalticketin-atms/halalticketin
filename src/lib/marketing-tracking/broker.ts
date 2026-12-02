@@ -1,8 +1,9 @@
+import { markTrackedPage } from './document-scope';
 import { initMetaPixel, trackPixelEvent } from '@/lib/meta-pixel';
 import { mapMarketingEventToDataLayer } from './data-layer-adapter';
 import { mapMarketingEventToGa4 } from './ga4-adapter';
 import { mapMarketingEventToGoogleAds } from './google-ads-adapter';
-import { configureGoogleTagDestination } from './google-tag';
+import { configureGoogleTagDestination, googlePageLocation, stopReceiptAnalytics } from './google-tag';
 import { mapMarketingEventToMeta } from './meta-adapter';
 import { mapMarketingEventToTikTok } from './tiktok-adapter';
 import type { MarketingEventName, MarketingEventPayload } from './events';
@@ -11,6 +12,7 @@ declare global {
     interface Window {
         dataLayer?: unknown[];
         ttq?: TikTokPixelQueue;
+        TiktokAnalyticsObject?: string;
     }
 }
 
@@ -32,8 +34,9 @@ interface TikTokPixelQueue {
     revokeConsent?: () => void;
     grantConsent?: () => void;
     instance?: (pixelId: string) => TikTokPixelInstance;
-    __htTikTokReady?: boolean;
-    _i?: Record<string, TikTokPixelInstance & unknown[]>;
+    _t?: Record<string, number>;
+    _o?: Record<string, object>;
+    _i?: Record<string, TikTokPixelInstance & unknown[] & { _u?: string }>;
     _loaded?: Record<string, boolean>;
 }
 
@@ -61,6 +64,8 @@ const createTikTokQueue = (): TikTokPixelQueue => {
     ] as const;
     queue._i = {};
     queue._loaded = {};
+    queue._t = {};
+    queue._o = {};
     for (const method of methods) {
         queue[method] = (...args: unknown[]) => {
             queue.push([method, ...args]);
@@ -88,17 +93,20 @@ const createTikTokQueue = (): TikTokPixelQueue => {
             return;
         }
         queue._loaded[pixelId] = true;
+        queue.instance?.(pixelId);
+        const sdkUrl = 'https://analytics.tiktok.com/i18n/pixel/events.js';
+        if (queue._i?.[pixelId]) queue._i[pixelId]._u = sdkUrl;
+        if (queue._t) queue._t[pixelId] = Date.now();
+        if (queue._o) queue._o[pixelId] = {};
         if (typeof document === 'undefined') {
             return;
         }
         const script = document.createElement('script');
         script.type = 'text/javascript';
         script.async = true;
-        script.src = `https://analytics.tiktok.com/i18n/pixel/events.js?sdkid=${encodeURIComponent(pixelId)}&lib=ttq`;
-        const firstScript = document.getElementsByTagName('script')[0];
-        firstScript?.parentNode?.insertBefore(script, firstScript);
+        script.src = `${sdkUrl}?sdkid=${encodeURIComponent(pixelId)}&lib=ttq`;
+        document.head.appendChild(script);
     };
-    queue.__htTikTokReady = true;
     return queue;
 };
 
@@ -111,6 +119,7 @@ const getOrCreateTikTokQueue = () => {
         return window.ttq;
     }
 
+    window.TiktokAnalyticsObject = 'ttq';
     window.ttq = createTikTokQueue();
     return window.ttq;
 };
@@ -120,6 +129,7 @@ const trackTikTokPixelEvent = (
     eventName: string,
     params: Record<string, unknown>,
     options?: Record<string, unknown>,
+    receiptScoped = false,
 ) => {
     const ttq = getOrCreateTikTokQueue();
     if (typeof ttq?.load !== 'function' || typeof ttq.instance !== 'function') {
@@ -127,7 +137,8 @@ const trackTikTokPixelEvent = (
     }
 
     ttq.grantConsent?.();
-    ttq.enableCookie?.();
+    if (receiptScoped) ttq.disableCookie?.();
+    else ttq.enableCookie?.();
     ttq.load(pixelId);
     const pixelInstance = ttq.instance(pixelId);
     if (eventName === 'Pageview') {
@@ -195,36 +206,48 @@ export const createMarketingTracker = ({
 }: MarketingTrackerConsent): MarketingTracker => ({
     canTrack: analyticsAllowed || marketingAllowed,
     trackMarketingEvent: (eventName, payload) => {
-        if (analyticsAllowed || marketingAllowed) {
+        if ((!analyticsAllowed && !marketingAllowed) || (typeof window !== 'undefined' && window.__htLeavingTrackedPage)) return;
+        const receipt = payload.receiptScoped && eventName === 'purchase_completed' && payload.orderId
+            ? { orderId: payload.orderId } : undefined;
+        if (!payload.suppressDataLayer && !receipt) {
             pushDataLayerEvent(eventName, payload);
         }
 
-        // Google destinations run in Consent Mode v2 advanced mode: the tag is
-        // always configured and events always fire, while the consent state
-        // decides whether gtag uses cookies or falls back to cookieless pings.
         const googleConsent = { analyticsAllowed, marketingAllowed };
 
+        const pageLocation = googlePageLocation(payload.campaignParams, payload.googleClickIds, googleConsent);
+        const pageParams = pageLocation ? { page_location: pageLocation } : {};
+
         const ga4MeasurementId = payload.providerTargets.googleAnalyticsMeasurementId?.trim();
-        if (ga4MeasurementId) {
-            const gtag = configureGoogleTagDestination(ga4MeasurementId, googleConsent);
+        if (analyticsAllowed && ga4MeasurementId) {
+            const attribution = receipt && payload.ga4Attribution?.measurementId === ga4MeasurementId
+                ? payload.ga4Attribution : undefined;
+            const gtag = configureGoogleTagDestination(ga4MeasurementId, googleConsent, pageLocation,
+                receipt && { ...receipt, clientId: attribution?.clientId, campaignParams: payload.campaignParams });
             const ga4Event = mapMarketingEventToGa4(eventName, payload);
             if (ga4Event && gtag) {
-                gtag('event', ga4Event.eventName, ga4Event.params);
+                gtag('event', ga4Event.eventName, {
+                    ...ga4Event.params,
+                    ...pageParams,
+                    ...(attribution?.sessionId && { session_id: attribution.sessionId }),
+                    ...(receipt && { event_callback: () => stopReceiptAnalytics(ga4MeasurementId) }),
+                });
             }
         }
 
         const googleAdsConversionId = payload.providerTargets.googleAds?.conversionId?.trim();
-        if (googleAdsConversionId) {
+        if (marketingAllowed && googleAdsConversionId) {
             // Configuring the AW- destination on landing lets gtag pick up gclid
             // for later purchase attribution, even before any conversion fires.
-            const googleAdsGtag = configureGoogleTagDestination(googleAdsConversionId, googleConsent);
+            const googleAdsGtag = configureGoogleTagDestination(googleAdsConversionId, googleConsent, pageLocation, receipt);
             const googleAdsEvent = mapMarketingEventToGoogleAds(eventName, payload);
             if (googleAdsEvent && googleAdsGtag) {
                 const userEmail = payload.userEmail?.trim().toLowerCase();
                 if (marketingAllowed && userEmail) {
                     googleAdsGtag('set', 'user_data', { email: userEmail });
                 }
-                googleAdsGtag('event', googleAdsEvent.eventName, googleAdsEvent.params);
+                googleAdsGtag('event', googleAdsEvent.eventName, { ...googleAdsEvent.params, ...pageParams });
+                if (userEmail) googleAdsGtag('set', 'user_data', null);
             }
         }
 
@@ -234,7 +257,10 @@ export const createMarketingTracker = ({
 
         const metaEvent = mapMarketingEventToMeta(eventName, payload);
         if (metaEvent) {
-            if (payload.userEmail) {
+            markTrackedPage();
+            if (receipt) {
+                initMetaPixel(metaEvent.pixelId, undefined, true);
+            } else if (payload.userEmail) {
                 initMetaPixel(metaEvent.pixelId, { em: payload.userEmail });
             } else {
                 initMetaPixel(metaEvent.pixelId);
@@ -244,11 +270,13 @@ export const createMarketingTracker = ({
 
         const tiktokEvent = mapMarketingEventToTikTok(eventName, payload);
         if (tiktokEvent) {
+            markTrackedPage();
             trackTikTokPixelEvent(
                 tiktokEvent.pixelId,
                 tiktokEvent.eventName,
                 tiktokEvent.params,
                 tiktokEvent.options,
+                Boolean(receipt),
             );
         }
     },

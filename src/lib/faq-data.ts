@@ -119,6 +119,13 @@ export const FAQ_SECTIONS: FaqSectionData[] = [
           'Occasionally a confirmation email is delayed or lands in spam, so check there first. If there’s genuinely no order confirmation, [contact us](/contact) with the email address you used and the approximate time of payment, and we’ll track it down.',
         search: 'charged no tickets payment taken money missing order failed double charge',
       },
+      {
+        id: 'checkout-without-optional-cookies',
+        question: 'Can I book without optional cookies?',
+        answer:
+          'Yes. Choose **Reject optional** in the cookie banner and continue booking. You can change your choice with **Manage cookies** in the site footer or at the bottom of the embedded checkout. See the [Cookie Policy](/cookie-policy) for details.',
+        search: 'cookies privacy consent analytics marketing tracking opt out reject embedded checkout',
+      },
     ],
   },
   {

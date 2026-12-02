@@ -28,6 +28,14 @@ export const mapMarketingEventToGoogleAds = (
         transaction_id: orderId,
     };
 
+    if (payload.receiptScoped && payload.googleClickIds) {
+        const { gclid, wbraid, gbraid } = payload.googleClickIds;
+        // The Ads tag uses these per-conversion fields when its landing-page
+        // cookies are unavailable. A reported page_location alone is insufficient.
+        if (gclid) params.gclid = gclid;
+        else if (wbraid || gbraid) params.gclgb = [wbraid, gbraid].filter(Boolean).join('.');
+    }
+
     if (typeof payload.value === 'number') {
         params.value = payload.value;
     }

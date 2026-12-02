@@ -5,6 +5,7 @@ type FbqFunction = {
     queue?: unknown[];
     push?: (...args: unknown[]) => void;
     loaded?: boolean;
+    disablePushState?: boolean;
     version?: string;
     callMethod?: (...args: unknown[]) => void;
 };
@@ -52,6 +53,7 @@ const ensureBaseSnippet = () => {
             }
         };
         fbq.queue = [];
+        fbq.loaded = true;
         fbq.version = '2.0';
         fbq.push = fbq;
         window.fbq = fbq;
@@ -60,7 +62,7 @@ const ensureBaseSnippet = () => {
     if (!window._fbq) {
         window._fbq = window.fbq;
     }
-
+    window.fbq.disablePushState = true;
 };
 
 export const ensureMetaPixel = () => {
@@ -71,12 +73,19 @@ export interface MetaAdvancedMatching {
     em?: string;
 }
 
-export const initMetaPixel = (pixelId: string, advancedMatching?: MetaAdvancedMatching) => {
+export const initMetaPixel = (pixelId: string, advancedMatching?: MetaAdvancedMatching, receiptScoped = false) => {
     if (!pixelId || typeof window === 'undefined') {
         return;
     }
 
     ensureBaseSnippet();
+    if (typeof document !== 'undefined' && document.head && !document.getElementById('meta-pixel-lib')) {
+        const script = document.createElement('script');
+        script.id = 'meta-pixel-lib';
+        script.async = true;
+        script.src = 'https://connect.facebook.net/en_US/fbevents.js';
+        document.head.appendChild(script);
+    }
 
     // The pixel accepts a plain email and SHA-256 hashes it client-side before sending.
     const normalizedEmail = advancedMatching?.em?.trim().toLowerCase();
@@ -91,6 +100,8 @@ export const initMetaPixel = (pixelId: string, advancedMatching?: MetaAdvancedMa
 
     if (!alreadyInitialized) {
         try {
+            window.fbq?.('set', 'autoConfig', false, pixelId);
+            if (receiptScoped) window.fbq?.('set', 'firstPartyCookies', false);
             window.fbq?.('consent', 'grant');
         } catch {
             // Ignore consent command errors.
@@ -134,7 +145,7 @@ export const trackPixelEvent = (
     }
 };
 
-export const teardownMetaPixel = () => {
+export const teardownMetaPixel = ({ clearCookies = true }: { clearCookies?: boolean } = {}) => {
     if (typeof window === 'undefined') {
         return;
     }
@@ -148,7 +159,7 @@ export const teardownMetaPixel = () => {
         // Ignore fbq errors during teardown.
     }
 
-    if (typeof document !== 'undefined') {
+    if (clearCookies && typeof document !== 'undefined') {
         const secureAttribute = window.location.protocol === 'https:' ? '; Secure' : '';
         const deleteCookie = (name: string) => {
             try {

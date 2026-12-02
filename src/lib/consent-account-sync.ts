@@ -10,7 +10,8 @@ export interface AccountConsentRecord {
 interface ConsentHydrationDependencies {
   load: () => Promise<AccountConsentRecord>;
   readLocal: () => ConsentPreferences | null;
-  applyRemote: (preferences: ConsentPreferences) => void;
+  applyRemote: (preferences: ConsentPreferences | null) => void;
+  applyPending?: (preferences: ConsentPreferences) => void;
   write: (preferences: ConsentPreferences) => Promise<unknown>;
 }
 
@@ -54,13 +55,13 @@ export class ConsentAccountSync {
 
     async hydrate(userId: string, dependencies: ConsentHydrationDependencies) {
         this.setIdentity(userId);
-        const hydrationVersion = this.hydrationVersion;
+        const hydrationVersion = ++this.hydrationVersion;
         const isCurrent = () =>
             this.userId === userId && this.hydrationVersion === hydrationVersion;
 
         const response = await dependencies.load();
         if (!isCurrent()) {
-            return;
+            return false;
         }
 
         const localPreferences = dependencies.readLocal();
@@ -68,9 +69,10 @@ export class ConsentAccountSync {
         if (response.updatedAt !== null && response.version === 2) {
             if (isLocalPreferenceNewer(localPreferences, response)) {
                 if (isCurrent() && localPreferences) {
+                    dependencies.applyPending?.(localPreferences);
                     await this.enqueueWrite(userId, localPreferences, dependencies.write);
                 }
-                return;
+                return isCurrent();
             }
 
             dependencies.applyRemote({
@@ -79,14 +81,14 @@ export class ConsentAccountSync {
                 updatedAt: response.updatedAt,
                 version: 2,
             });
-            return;
+            return true;
         }
 
-        if (!localPreferences || !isCurrent()) {
-            return;
-        }
-
-        await this.enqueueWrite(userId, localPreferences, dependencies.write);
+        if (localPreferences) {
+            dependencies.applyPending?.(localPreferences);
+            await this.enqueueWrite(userId, localPreferences, dependencies.write);
+        } else dependencies.applyRemote(null);
+        return isCurrent();
     }
 
     persist(

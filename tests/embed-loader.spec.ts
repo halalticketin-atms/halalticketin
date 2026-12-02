@@ -26,13 +26,57 @@ test('loader supports multiple containers, a legacy id, and repeat scripts witho
 
     const frames = page.locator('iframe[title="Halal Ticketin Checkout"]');
     await expect(frames).toHaveCount(2);
-    await expect(frames.nth(0)).toHaveAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+    await expect(frames.nth(0)).toHaveAttribute('referrerpolicy', 'origin');
     await expect(frames.nth(0)).toHaveAttribute('src', `${baseURL}/embed/checkout/prayer-event?theme=dark`);
     await expect(frames.nth(0)).toHaveCSS('height', '720px');
     await expect(frames.nth(1)).toHaveAttribute(
         'src',
         `${baseURL}/embed/checkout/legacy-event?theme=light&background=transparent&showDetails=false`,
     );
+});
+
+test('checkout embed replies with only the campaign fields approved by the iframe', async ({ page }) => {
+    const widgetOrigin = 'https://tickets.example.test';
+    const hostOrigin = 'https://organiser.example.org';
+    const hostUrl = `${hostOrigin}/campaign?utm_source=newsletter&fbclid=Meta_Click-ID&ttclid=tiktok-click&secret=private#token`;
+    const iframeUrl = `${widgetOrigin}/embed/checkout/prayer-event?theme=light`;
+    await page.route(hostUrl.split('#')[0], (route) => route.fulfill({
+        contentType: 'text/html',
+        body: `<div data-halal-ticketin-checkout data-event-slug="prayer-event"></div><script src="${widgetOrigin}/embed/checkout.js"></script>`,
+    }));
+    await page.route(`${widgetOrigin}/embed/checkout.js`, (route) =>
+        route.fulfill({ path: `${process.cwd()}/public/embed/checkout.js`, contentType: 'application/javascript' }));
+    await page.route(iframeUrl, (route) => route.fulfill({
+        contentType: 'text/html',
+        body: `<script>
+            window.responses = [];
+            window.addEventListener('message', (event) => {
+                if (event.data.type === 'campaign') window.responses.push(event.data.params);
+            });
+        </script>`,
+    }));
+
+    await page.goto(hostUrl);
+    await expect.poll(() => page.frames().some((item) => item.url() === iframeUrl)).toBe(true);
+    const frame = page.frames().find((item) => item.url() === iframeUrl)!;
+    expect(await frame.evaluate(() => document.referrer)).toBe(`${hostOrigin}/`);
+    const getResponses = () => frame.evaluate(() => (window as Window & { responses?: unknown[] }).responses);
+    expect(await getResponses()).toEqual([]);
+
+    const requestCampaign = (id: number) => frame.evaluate(({ origin, id }) => {
+        parent.postMessage({ source: 'ht-embed', type: 'campaign-request', id, analytics: true, meta: true }, origin);
+    }, { origin: hostOrigin, id });
+    await requestCampaign(1);
+    const firstResponse = { utm_source: 'newsletter', fbclid: 'Meta_Click-ID' };
+    await expect.poll(getResponses).toEqual([firstResponse]);
+
+    await page.evaluate(() => history.replaceState(null, '', '?fbclid=%20Meta_Click-ID%20'));
+    await requestCampaign(2);
+    await expect.poll(getResponses).toEqual([firstResponse, {}]);
+
+    await page.evaluate(() => history.replaceState(null, '', `?fbclid=${'z'.repeat(513)}`));
+    await requestCampaign(3);
+    await expect.poll(getResponses).toEqual([firstResponse, {}, {}]);
 });
 
 test('loader keeps the checkout iframe on its own origin when pasted into another website', async ({ page }) => {

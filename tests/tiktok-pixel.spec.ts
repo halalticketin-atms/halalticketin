@@ -4,6 +4,7 @@ const marketingConsentCookieValue = encodeURIComponent(
   JSON.stringify({
     analytics: false,
     marketing: true,
+    guest: true,
     updatedAt: '2026-04-12T12:00:00.000Z',
     version: 2,
   }),
@@ -29,8 +30,8 @@ function buildEventPayload({
       title,
       slug,
       description: 'A wonderful test event for the community.',
-      startDatetime: '2026-05-01T18:00:00.000Z',
-      endDatetime: '2026-05-01T20:00:00.000Z',
+      startDatetime: '2030-05-01T18:00:00.000Z',
+      endDatetime: '2030-05-01T20:00:00.000Z',
       timezone: 'Europe/London',
       locationType: 'in_person',
       venue: 'Community Hall',

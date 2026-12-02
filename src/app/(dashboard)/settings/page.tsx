@@ -100,6 +100,27 @@ interface TrackingIntegrationSummary {
     secretLast4: string | null;
 }
 
+interface Ga4SettingsForm {
+    organizerId: string;
+    measurementId: string;
+    savedMeasurementId: string;
+    apiSecret: string;
+    savedApiSecretLast4: string | null;
+}
+
+const ga4SettingsFromIntegration = (organizerId: string, integration?: TrackingIntegrationSummary): Ga4SettingsForm => {
+    const measurementId = integration?.enabled && typeof integration.publicConfig.measurementId === 'string'
+        ? integration.publicConfig.measurementId
+        : '';
+    return {
+        organizerId,
+        measurementId,
+        savedMeasurementId: measurementId,
+        apiSecret: '',
+        savedApiSecretLast4: measurementId ? integration?.secretLast4 ?? null : null,
+    };
+};
+
 const ALLOWED_AVATAR_MIME_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'] as const;
 const AVATAR_ACCEPT = ALLOWED_AVATAR_MIME_TYPES.join(',');
 
@@ -138,8 +159,12 @@ export default function SettingsPage() {
     const [isSavingMetaCapiToken, setIsSavingMetaCapiToken] = useState(false);
     const [metaCapiStatus, setMetaCapiStatus] = useState<'success' | 'error' | null>(null);
     const [metaCapiError, setMetaCapiError] = useState<string | null>(null);
-    const [ga4MeasurementInput, setGa4MeasurementInput] = useState('');
-    const [currentGa4MeasurementId, setCurrentGa4MeasurementId] = useState('');
+    const [ga4Settings, setGa4Settings] = useState<Ga4SettingsForm>();
+    const activeGa4Settings = ga4Settings?.organizerId === activeOrganizerId ? ga4Settings : undefined;
+    const ga4MeasurementInput = activeGa4Settings?.measurementId ?? '';
+    const currentGa4MeasurementId = activeGa4Settings?.savedMeasurementId ?? '';
+    const ga4ApiSecretInput = activeGa4Settings?.apiSecret ?? '';
+    const currentGa4ApiSecretLast4 = activeGa4Settings?.savedApiSecretLast4;
     const [isSavingGa4, setIsSavingGa4] = useState(false);
     const [ga4Status, setGa4Status] = useState<'success' | 'error' | null>(null);
     const [ga4Error, setGa4Error] = useState<string | null>(null);
@@ -316,8 +341,6 @@ export default function SettingsPage() {
 
     useEffect(() => {
         if (!activeOrganizerId) {
-            setGa4MeasurementInput('');
-            setCurrentGa4MeasurementId('');
             setTiktokPixelInput('');
             setCurrentTiktokPixelId('');
             setTiktokEventsApiTokenInput('');
@@ -345,10 +368,6 @@ export default function SettingsPage() {
                 const googleAdsIntegration = response.integrations.find(
                     (integration) => integration.provider === 'google_ads'
                 );
-                const measurementId =
-                    ga4Integration?.enabled && typeof ga4Integration.publicConfig.measurementId === 'string'
-                        ? ga4Integration.publicConfig.measurementId
-                        : '';
                 const tiktokPixelId =
                     tiktokIntegration?.enabled && typeof tiktokIntegration.publicConfig.pixelId === 'string'
                         ? tiktokIntegration.publicConfig.pixelId
@@ -367,8 +386,7 @@ export default function SettingsPage() {
                     typeof googleAdsIntegration.publicConfig.purchaseConversionLabel === 'string'
                         ? googleAdsIntegration.publicConfig.purchaseConversionLabel
                         : '';
-                setGa4MeasurementInput(measurementId);
-                setCurrentGa4MeasurementId(measurementId);
+                setGa4Settings(ga4SettingsFromIntegration(activeOrganizerId, ga4Integration));
                 setTiktokPixelInput(tiktokPixelId);
                 setCurrentTiktokPixelId(tiktokPixelId);
                 setTiktokEventsApiTokenInput('');
@@ -380,8 +398,7 @@ export default function SettingsPage() {
             })
             .catch(() => {
                 if (cancelled) return;
-                setGa4MeasurementInput('');
-                setCurrentGa4MeasurementId('');
+                setGa4Settings(ga4SettingsFromIntegration(activeOrganizerId));
                 setTiktokPixelInput('');
                 setCurrentTiktokPixelId('');
                 setTiktokEventsApiTokenInput('');
@@ -637,13 +654,19 @@ export default function SettingsPage() {
         }
     };
 
-    const handleSaveGa4 = async () => {
-        if (!activeOrganizerId) return;
+    const handleSaveGa4 = async (removeApiSecret = false) => {
+        if (!activeOrganizerId || !activeGa4Settings) return;
 
         const measurementId = ga4MeasurementInput.trim().toUpperCase();
-        if (measurementId && !isValidGa4MeasurementId(measurementId)) {
+        const apiSecret = removeApiSecret ? null : ga4ApiSecretInput.trim() || undefined;
+        if ((measurementId || apiSecret) && !isValidGa4MeasurementId(measurementId)) {
             setGa4Status('error');
             setGa4Error('Enter a GA4 Measurement ID that starts with G-.');
+            return;
+        }
+        if (apiSecret && (apiSecret.length < 12 || apiSecret.length > 256)) {
+            setGa4Status('error');
+            setGa4Error('Enter the Measurement Protocol API secret for this GA4 web stream.');
             return;
         }
 
@@ -658,19 +681,17 @@ export default function SettingsPage() {
                     provider: 'google_analytics',
                     enabled: measurementId !== '',
                     publicConfig: { measurementId },
+                    ...(apiSecret !== undefined && { secretConfig: { measurementProtocolApiSecret: apiSecret } }),
                 }
             );
-            const savedMeasurementId =
-                response.integration.enabled && typeof response.integration.publicConfig.measurementId === 'string'
-                    ? response.integration.publicConfig.measurementId
-                    : '';
-            setGa4MeasurementInput(savedMeasurementId);
-            setCurrentGa4MeasurementId(savedMeasurementId);
+            setGa4Settings((form) => form?.organizerId === activeOrganizerId
+                ? ga4SettingsFromIntegration(activeOrganizerId, response.integration)
+                : form);
             setGa4Status('success');
             await refresh();
             setTimeout(() => setGa4Status(null), 2000);
         } catch (error) {
-            const message = error instanceof Error ? error.message : 'Failed to update GA4 Measurement ID.';
+            const message = error instanceof Error ? error.message : 'Failed to update Google Analytics settings.';
             setGa4Status('error');
             setGa4Error(message);
         } finally {
@@ -897,7 +918,10 @@ export default function SettingsPage() {
     const metaCapiConnected = Boolean(currentOrganizer?.metaCapiTokenLast4);
     const metaCapiActive = Boolean(currentOrganizer?.metaPixelId?.trim() && currentOrganizer?.metaCapiTokenLast4?.trim());
     const normalizedGa4Input = ga4MeasurementInput.trim().toUpperCase();
-    const ga4Changed = normalizedGa4Input !== currentGa4MeasurementId;
+    const ga4Changed = normalizedGa4Input !== currentGa4MeasurementId || Boolean(ga4ApiSecretInput.trim());
+    const updateGa4Inputs = (changes: Partial<Pick<Ga4SettingsForm, 'measurementId' | 'apiSecret'>>) => {
+        if (activeGa4Settings) setGa4Settings({ ...activeGa4Settings, ...changes });
+    };
     const normalizedTiktokPixelInput = tiktokPixelInput.trim();
     const tiktokPixelChanged = normalizedTiktokPixelInput !== currentTiktokPixelId;
     const normalizedGoogleAdsConversionInput = googleAdsConversionInput.trim().toUpperCase();
@@ -1736,6 +1760,7 @@ export default function SettingsPage() {
                                                         </Label>
                                                         <Input
                                                             id="metaCapiToken"
+                                                            aria-describedby="metaCapiEmbedHelp"
                                                             type="password"
                                                             value={metaCapiTokenInput}
                                                             onChange={(event) => setMetaCapiTokenInput(event.target.value)}
@@ -1743,6 +1768,9 @@ export default function SettingsPage() {
                                                             className="glass-surface backdrop-blur-sm rounded-xl transition-all placeholder:text-slate-500"
                                                             placeholder="Paste token from Meta Events Manager"
                                                         />
+                                                        <p id="metaCapiEmbedHelp" className="text-xs text-muted-foreground">
+                                                            Connect this token to send the original Meta ad click ID with embedded purchases when buyers allow marketing tracking.
+                                                        </p>
                                                         {metaCapiConnected && (
                                                             <p className="text-xs text-emerald-600">
                                                                 Connected (••••{currentOrganizer?.metaCapiTokenLast4})
@@ -1803,35 +1831,75 @@ export default function SettingsPage() {
                                                         <Input
                                                             id="ga4MeasurementId"
                                                             value={ga4MeasurementInput}
-                                                            onChange={(event) => setGa4MeasurementInput(event.target.value.toUpperCase())}
-                                                            disabled={!canEditOrgSettings}
+                                                            onChange={(event) => updateGa4Inputs({ measurementId: event.target.value.toUpperCase() })}
+                                                            disabled={!canEditOrgSettings || !activeGa4Settings || isSavingGa4}
                                                             className="glass-surface backdrop-blur-sm rounded-xl transition-all placeholder:text-slate-500"
                                                             placeholder="G-XXXXXXXXXX"
                                                         />
+                                                        <Label htmlFor="ga4ApiSecret" className="text-muted-foreground">
+                                                            Measurement Protocol API secret
+                                                        </Label>
+                                                        <Input
+                                                            id="ga4ApiSecret"
+                                                            type="password"
+                                                            autoComplete="new-password"
+                                                            value={ga4ApiSecretInput}
+                                                            onChange={(event) => updateGa4Inputs({ apiSecret: event.target.value })}
+                                                            disabled={!canEditOrgSettings || !activeGa4Settings || isSavingGa4}
+                                                            aria-describedby="ga4PurchaseSetup"
+                                                            className="glass-surface backdrop-blur-sm rounded-xl transition-all placeholder:text-slate-500"
+                                                            placeholder={currentGa4ApiSecretLast4 ? `Saved ••••${currentGa4ApiSecretLast4}` : 'Optional'}
+                                                        />
+                                                        <div id="ga4PurchaseSetup" className="space-y-2 text-sm text-muted-foreground">
+                                                            <p>
+                                                                Use GA4 and linked Google Ads to report eligible paid orders even when buyers close Stripe without returning.
+                                                                Create the secret in the Measurement Protocol section of the same GA4 web stream.
+                                                            </p>
+                                                            <p>
+                                                                This pauses the direct Google Ads purchase tag for new checkouts. Link GA4 to Google Ads,
+                                                                import the <code>purchase</code> key event and make it your only primary purchase action.{' '}
+                                                                <a
+                                                                    href="https://support.google.com/google-ads/answer/2375435"
+                                                                    target="_blank"
+                                                                    rel="noreferrer"
+                                                                    className="underline underline-offset-2"
+                                                                >Google setup instructions</a>
+                                                            </p>
+                                                        </div>
                                                         {ga4Status === 'success' && (
                                                             <p className="text-sm text-green-600 flex items-center gap-1">
                                                                 <Check className="h-4 w-4" />
-                                                                Measurement ID saved.
+                                                                Google Analytics settings saved.
                                                             </p>
                                                         )}
                                                         {ga4Status === 'error' && (
                                                             <p className="text-sm text-destructive flex items-center gap-1">
                                                                 <AlertCircle className="h-4 w-4" />
-                                                                {ga4Error || 'Unable to save Measurement ID.'}
+                                                                {ga4Error || 'Unable to save Google Analytics settings.'}
                                                             </p>
                                                         )}
                                                     </div>
                                                     <div className="flex flex-wrap gap-3">
                                                         <Button
                                                             variant="outline"
-                                                            onClick={() => setGa4MeasurementInput('')}
+                                                            onClick={() => updateGa4Inputs({ measurementId: '', apiSecret: '' })}
                                                             disabled={isSavingGa4 || (!ga4MeasurementInput && !currentGa4MeasurementId)}
                                                             className="rounded-xl"
                                                         >
                                                             Clear
                                                         </Button>
+                                                        {currentGa4ApiSecretLast4 && (
+                                                            <Button
+                                                                variant="outline"
+                                                                onClick={() => handleSaveGa4(true)}
+                                                                disabled={isSavingGa4 || normalizedGa4Input !== currentGa4MeasurementId}
+                                                                className="rounded-xl"
+                                                            >
+                                                                Disable server reporting
+                                                            </Button>
+                                                        )}
                                                         <Button
-                                                            onClick={handleSaveGa4}
+                                                            onClick={() => handleSaveGa4()}
                                                             disabled={isSavingGa4 || !ga4Changed}
                                                             className="bg-linear-to-r from-(--brand-cyan) to-(--brand-teal) text-white hover:opacity-90 transition-all shadow-lg hover:shadow-xl px-8 rounded-xl disabled:opacity-50"
                                                         >
@@ -1841,7 +1909,9 @@ export default function SettingsPage() {
                                                                     Saving...
                                                                 </>
                                                             ) : (
-                                                                'Save GA4'
+                                                                ga4ApiSecretInput.trim() && !currentGa4ApiSecretLast4
+                                                                    ? 'Enable GA4 purchase reporting'
+                                                                    : 'Save GA4'
                                                             )}
                                                         </Button>
                                                     </div>
@@ -1849,6 +1919,11 @@ export default function SettingsPage() {
 
                                                 <div className={MARKETING_FIELD_CLASS}>
                                                     <div className="space-y-4">
+                                                        {currentGa4ApiSecretLast4 && (
+                                                            <p className="text-sm text-muted-foreground">
+                                                                The direct Google Ads purchase tag is paused while GA4 purchase reporting is enabled.
+                                                            </p>
+                                                        )}
                                                         <div className="space-y-2">
                                                             <Label htmlFor="googleAdsConversionId" className="text-muted-foreground">
                                                                 Google Ads conversion ID
@@ -1990,6 +2065,7 @@ export default function SettingsPage() {
                                                         </Label>
                                                         <Input
                                                             id="tiktokEventsApiToken"
+                                                            aria-describedby="tiktokEventsApiEmbedHelp"
                                                             type="password"
                                                             value={tiktokEventsApiTokenInput}
                                                             onChange={(event) => setTiktokEventsApiTokenInput(event.target.value)}
@@ -1997,6 +2073,9 @@ export default function SettingsPage() {
                                                             className="glass-surface backdrop-blur-sm rounded-xl transition-all placeholder:text-slate-500"
                                                             placeholder="Paste token from TikTok Events Manager"
                                                         />
+                                                        <p id="tiktokEventsApiEmbedHelp" className="text-xs text-muted-foreground">
+                                                            Connect this token to send the original TikTok ad click ID with embedded purchases when buyers allow marketing tracking.
+                                                        </p>
                                                         {currentTiktokEventsApiTokenLast4 && (
                                                             <p className="text-xs text-emerald-600">
                                                                 Connected (••••{currentTiktokEventsApiTokenLast4})

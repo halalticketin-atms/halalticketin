@@ -28,6 +28,9 @@ import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { OrganizerEventCard } from '@/components/events/OrganizerEventCard';
 import { useAuth } from '@/context/auth-context';
+import { useCookieConsent } from '@/context/cookie-consent-context';
+import { useTrackingConsentRequirement } from '@/hooks/useMarketingConsentRequirement';
+import { isCampaignLanding, isMarketingCampaignLanding, readCampaignAttribution } from '@/lib/utm-tracking';
 import {
     fetchPublicOrganizerProfile,
     type PublicOrganizerProfile,
@@ -98,6 +101,23 @@ function OrganizerProfileContent() {
     const [pastEvents, setPastEvents] = useState<PublicOrganizerEvent[]>([]);
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
+
+    const { analyticsAllowed, marketingAllowed, consentReady } = useCookieConsent();
+    const hasConfirmedOrganizer = organizer?.id === organizerId;
+    const campaignSearch = hasConfirmedOrganizer ? window.location.search : '';
+    useTrackingConsentRequirement({
+        analyticsNeeded: consentReady && isCampaignLanding(campaignSearch),
+        marketingNeeded: consentReady && isMarketingCampaignLanding(campaignSearch),
+    });
+    useEffect(() => {
+        if (!hasConfirmedOrganizer || (!analyticsAllowed && !marketingAllowed)) return;
+        readCampaignAttribution(organizerId, {
+            analytics: analyticsAllowed,
+            meta: marketingAllowed,
+            tiktok: marketingAllowed,
+            googleAds: marketingAllowed,
+        });
+    }, [analyticsAllowed, campaignSearch, hasConfirmedOrganizer, marketingAllowed, organizerId]);
 
     // Follow state
     const [isFollowing, setIsFollowing] = useState(false);

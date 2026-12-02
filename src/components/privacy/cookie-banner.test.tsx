@@ -5,12 +5,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CookieBanner } from './cookie-banner';
 
 const consentMock = vi.hoisted(() => ({
+    pathname: '/events/test',
     value: {
         isBannerVisible: true,
         showDetailedPreferences: false,
         consentSource: 'checkout',
         analyticsAllowed: false,
         marketingAllowed: false,
+        analyticsPreference: false,
+        marketingPreference: false,
+        isOptionalTrackingRestricted: false,
         acceptAll: vi.fn(),
         rejectOptional: vi.fn(),
         rejectMarketing: vi.fn(),
@@ -21,7 +25,7 @@ const consentMock = vi.hoisted(() => ({
 }));
 
 vi.mock('next/navigation', () => ({
-    usePathname: () => '/events/test'
+    usePathname: () => consentMock.pathname,
 }));
 
 vi.mock('next/link', () => ({
@@ -46,6 +50,7 @@ vi.mock('@/context/cookie-consent-context', () => ({
 
 describe('CookieBanner', () => {
     beforeEach(() => {
+        consentMock.pathname = '/events/test';
         consentMock.value.isBannerVisible = true;
         consentMock.value.showDetailedPreferences = false;
         consentMock.value.consentSource = 'checkout';
@@ -78,5 +83,17 @@ describe('CookieBanner', () => {
 
         expect(html).toContain('Analytics storage');
         expect(html).toContain('Marketing storage');
+    });
+
+    it('renders the same preferences controls on embedded checkout', () => {
+        consentMock.pathname = '/embed/checkout/test';
+        consentMock.value.showDetailedPreferences = true;
+
+        const html = renderToStaticMarkup(<CookieBanner />);
+
+        expect(html).toContain('Cookie preferences');
+        expect(html).toContain('role="switch"');
+        expect(html).toContain('Reject optional');
+        expect(html).toContain('Save preferences');
     });
 });

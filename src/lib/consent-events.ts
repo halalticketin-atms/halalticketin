@@ -15,7 +15,7 @@ export const CONSENT_EVENT_VERSION = 2;
 
 export async function logConsentEvent(payload: ConsentEventPayload): Promise<void> {
     try {
-        await api.post('/api/v1/consent/events', payload);
+        await api.post('/api/v1/consent/events', payload, { anonymous: true });
     } catch {
         // Consent preference still applies locally if aggregate reporting fails.
     }

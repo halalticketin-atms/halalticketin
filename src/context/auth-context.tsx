@@ -38,6 +38,7 @@ export interface ProfileResponse {
 
 interface AuthContextValue {
     user: UserProfile | null;
+    verifiedIdentityRevision?: number;
     memberships: Membership[];
     isOrganizer: boolean;
     needsOnboarding: boolean;
@@ -64,6 +65,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const profileRevisionRef = useRef<number | null>(null);
     const [adoptedSeedNonce, setAdoptedSeedNonce] = useState<string | null>(null);
     const [profile, setProfile] = useState<ProfileResponse | null>(null);
+    const [verifiedProfileIdentity, setVerifiedProfileIdentity] = useState<number>();
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const supabaseRef = useRef<ReturnType<typeof getSupabase> | null>(null);
@@ -77,7 +79,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         seededProfileRef.current = seed;
         setAdoptedSeedNonce(seed.nonce);
         profileRevisionRef.current = getAuthSessionRevision();
-        profileIdentityRef.current = getAuthIdentityRevision();
+        const identity = getAuthIdentityRevision();
+        profileIdentityRef.current = identity;
+        setVerifiedProfileIdentity(identity);
         profileValueRef.current = seed.profile;
         setProfile(seed.profile);
         setIsLoading(false);
@@ -147,7 +151,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         seededProfileRef.current = null;
         if (allowSeed && seed && isWebSessionSeedCurrent(seed.nonce)) {
             profileRevisionRef.current = revision;
-            profileIdentityRef.current = getAuthIdentityRevision();
+            const identity = getAuthIdentityRevision();
+            profileIdentityRef.current = identity;
+            setVerifiedProfileIdentity(identity);
             profileValueRef.current = seed.profile;
             setProfile(seed.profile);
             setIsLoading(false);
@@ -158,7 +164,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             const response = await api.get<ProfileResponse>('/api/v1/auth/me');
             if (generation !== authGenerationRef.current || revision !== getAuthSessionRevision() || !getAuthToken()) return;
             profileRevisionRef.current = revision;
-            profileIdentityRef.current = getAuthIdentityRevision();
+            const identity = getAuthIdentityRevision();
+            profileIdentityRef.current = identity;
+            setVerifiedProfileIdentity(identity);
             profileValueRef.current = response;
             setProfile(response);
             setError(null);
@@ -384,9 +392,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }, []);
 
     const visibleProfile = profileRevisionRef.current === revision || profileIdentityRef.current === getAuthIdentityRevision() ? profile : null;
+    const verifiedIdentityRevision = visibleProfile?.user ? verifiedProfileIdentity : undefined;
     const value = useMemo<AuthContextValue>(
         () => ({
             user: visibleProfile?.user ?? null,
+            verifiedIdentityRevision,
             memberships: visibleProfile?.memberships ?? [],
             isOrganizer: visibleProfile?.isOrganizer ?? false,
             needsOnboarding: visibleProfile?.needsOnboarding ?? false,
@@ -397,7 +407,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             adoptSessionSeed,
             adoptedSeedNonce,
         }),
-        [adoptSessionSeed, adoptedSeedNonce, error, fetchProfile, isLoading, visibleProfile, signOut]
+        [adoptSessionSeed, adoptedSeedNonce, error, fetchProfile, isLoading, visibleProfile, signOut, verifiedIdentityRevision]
     );
 
     return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

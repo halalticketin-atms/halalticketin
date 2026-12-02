@@ -304,6 +304,7 @@ export const deletePromoCode = async (eventId: string, promoId: string) => {
 export interface PublicTrackingConfig {
   metaPixelId: string | null;
   googleAnalyticsMeasurementId: string | null;
+  googleAnalyticsServerPurchase?: boolean;
   tiktokPixelId?: string | null;
   googleAds?: {
     conversionId: string | null;

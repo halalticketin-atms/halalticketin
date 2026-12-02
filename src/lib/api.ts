@@ -7,6 +7,7 @@ const REFRESH_TOKEN_STORAGE_KEY = 'halal-ticketin-refresh-token';
 
 interface RequestConfig extends RequestInit {
     params?: Record<string, string>;
+    anonymous?: boolean;
     skipAuthRefresh?: boolean;
     authOwner?: { token: string; identity: number };
 }
@@ -238,7 +239,7 @@ class ApiClient {
     }
 
     private async request<T>(endpoint: string, config: RequestConfig = {}): Promise<T> {
-        const { params, skipAuthRefresh, authOwner, ...fetchConfig } = config;
+        const { params, anonymous, skipAuthRefresh, authOwner, ...fetchConfig } = config;
 
         let url = `${this.baseUrl}${endpoint}`;
         if (params) {
@@ -246,10 +247,10 @@ class ApiClient {
             url += `?${searchParams.toString()}`;
         }
 
-        const token = getAuthToken();
-        const requestGeneration = getAuthSessionRevision();
-        const requestIdentity = getAuthIdentityRevision();
-        if (token !== getAuthToken() || requestIdentity !== getAuthIdentityRevision() || (authOwner && (token !== authOwner.token || requestIdentity !== authOwner.identity))) {
+        const token = anonymous ? null : getAuthToken();
+        const requestGeneration = anonymous ? 0 : getAuthSessionRevision();
+        const requestIdentity = anonymous ? 0 : getAuthIdentityRevision();
+        if (!anonymous && (token !== getAuthToken() || requestIdentity !== getAuthIdentityRevision() || (authOwner && (token !== authOwner.token || requestIdentity !== authOwner.identity)))) {
             throw new ApiError('Session changed before the request could be sent', 401, null);
         }
 
@@ -265,6 +266,7 @@ class ApiClient {
 
         const response = await fetch(url, {
             ...fetchConfig,
+            ...(anonymous ? { credentials: 'omit' } : {}),
             headers,
         });
 
