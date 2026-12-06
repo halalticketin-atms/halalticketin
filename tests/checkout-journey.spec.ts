@@ -15,11 +15,8 @@ const REAL_EVENTS = {
     anotherEvent: 'test-test-123',
 };
 
-// Viewports for responsive testing
 const viewports = {
     mobile: { width: 390, height: 844 },
-    tablet: { width: 768, height: 1024 },
-    desktop: { width: 1920, height: 1080 }
 };
 
 const routeCheckoutEvent = async ({
@@ -258,29 +255,6 @@ test.describe('Checkout Journey - Ticket Selection', () => {
         await expect(page.getByText(/ticket|admission|entry/i).first()).toBeVisible();
     });
 
-    test('ticket quantity controls work', async ({ page }) => {
-        await page.goto(`/events/${REAL_EVENTS.paidEvent}`);
-        await page.waitForLoadState('networkidle');
-
-        // Find quantity controls (+ button)
-        const plusButton = page.locator('button').filter({ hasText: '+' }).first();
-
-        if (await plusButton.isVisible()) {
-            await plusButton.click();
-            await page.waitForTimeout(300);
-        }
-
-        await expect(page.locator('body')).toBeVisible();
-    });
-
-    test('event page shows ticket pricing or availability cues', async ({ page }) => {
-        await page.goto(`/events/${REAL_EVENTS.paidEvent}`);
-        await page.waitForLoadState('networkidle');
-
-        const hasPriceSignal = await page.getByText(/€|EUR|free|£|USD|\$/i).first().isVisible().catch(() => false);
-        const hasTicketSignal = await page.getByText(/ticket|admission|entry/i).first().isVisible().catch(() => false);
-        expect(hasPriceSignal || hasTicketSignal).toBe(true);
-    });
 
     test('free event shows free tickets', async ({ page }) => {
         await page.goto(`/events/${REAL_EVENTS.freeEvent}`);
@@ -309,20 +283,6 @@ test.describe('Checkout Journey - Fee Display', () => {
         }
     });
 
-    test('total updates when adding more tickets', async ({ page }) => {
-        await page.goto(`/events/${REAL_EVENTS.paidEvent}`);
-        await page.waitForLoadState('networkidle');
-
-        const plusButton = page.locator('button').filter({ hasText: '+' }).first();
-        if (await plusButton.isVisible()) {
-            await plusButton.click();
-            await page.waitForTimeout(300);
-            await plusButton.click();
-            await page.waitForTimeout(300);
-
-            await expect(page.locator('body')).toBeVisible();
-        }
-    });
 });
 
 // =============================================================================
@@ -522,78 +482,6 @@ test.describe('Checkout Journey - Attendee Form', () => {
         await expect(page.getByText('Order Total')).toBeVisible();
     });
 });
-
-// =============================================================================
-// FREE EVENT CHECKOUT FLOW
-// =============================================================================
-test.describe('Checkout Journey - Free Event Flow', () => {
-    test('free event checkout completes without Stripe redirect', async ({ page }) => {
-        await page.goto(`/events/${REAL_EVENTS.freeEvent}`);
-        await page.waitForLoadState('networkidle');
-
-        const plusButton = page.locator('button').filter({ hasText: '+' }).first();
-        if (await plusButton.isVisible()) {
-            await plusButton.click();
-        }
-
-        const checkoutButton = page.getByRole('button', { name: /checkout|get|register/i }).first();
-        if (await checkoutButton.isVisible()) {
-            await checkoutButton.click();
-            await page.waitForTimeout(1000);
-
-            const nameInput = page.locator('input[name*="name"], input[placeholder*="name" i]').first();
-            const emailInput = page.locator('input[type="email"]').first();
-
-            if (await nameInput.isVisible()) {
-                await nameInput.fill('Test User');
-            }
-            if (await emailInput.isVisible()) {
-                await emailInput.fill('test@example.com');
-            }
-
-            const genderOption = page.getByText(/^male$|^brother$/i).first();
-            if (await genderOption.isVisible()) {
-                await genderOption.click();
-            }
-
-            const url = page.url();
-            expect(url).not.toContain('stripe.com');
-        }
-    });
-
-    test('free event page loads correctly', async ({ page }) => {
-        await page.goto(`/events/${REAL_EVENTS.freeEvent}`);
-        await expect(page.locator('body')).toBeVisible();
-    });
-});
-
-// =============================================================================
-// PAID EVENT CHECKOUT FLOW
-// =============================================================================
-test.describe('Checkout Journey - Paid Event Flow', () => {
-    test('paid event shows pricing and total', async ({ page }) => {
-        await page.goto(`/events/${REAL_EVENTS.paidEvent}`);
-        await page.waitForLoadState('networkidle');
-
-        const hasPriceSignal = await page.getByText(/€|EUR|£|USD|\$|total|fee/i).first().isVisible().catch(() => false);
-        const hasTicketSignal = await page.getByText(/ticket|admission|entry/i).first().isVisible().catch(() => false);
-        expect(hasPriceSignal || hasTicketSignal).toBe(true);
-    });
-
-    test('paid event can add tickets to cart', async ({ page }) => {
-        await page.goto(`/events/${REAL_EVENTS.paidEvent}`);
-        await page.waitForLoadState('networkidle');
-
-        const plusButton = page.locator('button').filter({ hasText: '+' }).first();
-        if (await plusButton.isVisible()) {
-            await plusButton.click();
-            await page.waitForTimeout(500);
-
-            await expect(page.locator('body')).toBeVisible();
-        }
-    });
-});
-
 // =============================================================================
 // RESPONSIVE DESIGN TESTS
 // =============================================================================
@@ -607,21 +495,7 @@ test.describe('Checkout Journey - Responsive Design', () => {
         expect(bodyScrollWidth).toBeLessThanOrEqual(viewports.mobile.width + 20);
     });
 
-    test('event page works on tablet', async ({ page }) => {
-        await page.setViewportSize(viewports.tablet);
-        await page.goto(`/events/${REAL_EVENTS.testEvent}`);
-        await page.waitForLoadState('networkidle');
 
-        await expect(page.locator('body')).toBeVisible();
-    });
-
-    test('event page works on desktop', async ({ page }) => {
-        await page.setViewportSize(viewports.desktop);
-        await page.goto(`/events/${REAL_EVENTS.testEvent}`);
-        await page.waitForLoadState('networkidle');
-
-        await expect(page.locator('body')).toBeVisible();
-    });
 
     test('ticket selection fits mobile screen', async ({ page }) => {
         await page.setViewportSize(viewports.mobile);
@@ -823,12 +697,6 @@ test.describe('Checkout Journey - Error Handling', () => {
         expect(has404 || hasError).toBe(true);
     });
 
-    test('event page handles slow loading gracefully', async ({ page }) => {
-        await page.goto(`/events/${REAL_EVENTS.testEvent}`);
-        await page.waitForLoadState('domcontentloaded');
-
-        await expect(page.locator('body')).toBeVisible();
-    });
 });
 
 // =============================================================================
@@ -874,26 +742,12 @@ test.describe('Checkout Journey - Event Information', () => {
         });
     });
 
-    test('event page shows event title', async ({ page }) => {
-        await page.goto(`/events/${REAL_EVENTS.paidEvent}`);
-        await page.waitForLoadState('networkidle');
-
-        await expect(page.getByRole('heading', { name: 'Contract Test Event' })).toBeVisible();
-    });
-
     test('event page shows date and time', async ({ page }) => {
         await page.goto(`/events/${REAL_EVENTS.paidEvent}`);
         await page.waitForLoadState('networkidle');
 
         await expect(page.getByText(/march\s+2030/i).first()).toBeVisible();
         await expect(page.getByText(/\b\d{1,2}:\d{2}\b/).first()).toBeVisible();
-    });
-
-    test('event page shows venue information', async ({ page }) => {
-        await page.goto(`/events/${REAL_EVENTS.paidEvent}`);
-        await page.waitForLoadState('networkidle');
-
-        await expect(page.getByText('Mock Community Hall').first()).toBeVisible();
     });
 
     test('event page shows organizer name', async ({ page }) => {

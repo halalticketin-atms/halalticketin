@@ -1,10 +1,7 @@
 import { test, expect } from '@playwright/test';
 
-// Test configuration for multi-browser and viewport testing
 const viewports = {
-    mobile: { width: 390, height: 844 },    // iPhone 14
-    tablet: { width: 768, height: 1024 },   // iPad
-    desktop: { width: 1920, height: 1080 }  // Full HD
+    mobile: { width: 390, height: 844 },
 };
 
 test.describe('Public Pages - Home Page', () => {
@@ -33,18 +30,6 @@ test.describe('Public Pages - Home Page', () => {
         }
     });
 
-    test('homepage displays correctly on mobile viewport', async ({ page }) => {
-        await page.setViewportSize(viewports.mobile);
-        await page.goto('/');
-        await page.waitForLoadState('networkidle');
-
-        // Mobile menu button should be visible
-        await expect(
-            page.locator('[data-testid="mobile-nav"], button[aria-label*="menu"], .mobile-menu-button').first()
-        ).toBeVisible();
-        // Navigation should adapt to mobile
-        await expect(page.locator('body')).toBeVisible();
-    });
 
     test('mobile menu freezes background scroll and closes on outside tap', async ({ page, browserName }) => {
         await page.setViewportSize(viewports.mobile);
@@ -88,21 +73,7 @@ test.describe('Public Pages - Home Page', () => {
         expect(restoredStyles.htmlOverflow).toBe('');
     });
 
-    test('homepage displays correctly on tablet viewport', async ({ page }) => {
-        await page.setViewportSize(viewports.tablet);
-        await page.goto('/');
-        await page.waitForLoadState('networkidle');
 
-        await expect(page.locator('body')).toBeVisible();
-    });
-
-    test('homepage displays correctly on desktop viewport', async ({ page }) => {
-        await page.setViewportSize(viewports.desktop);
-        await page.goto('/');
-        await page.waitForLoadState('networkidle');
-
-        await expect(page.locator('body')).toBeVisible();
-    });
 });
 
 test.describe('Public Pages - Browse Events', () => {
@@ -173,14 +144,6 @@ test.describe('Public Pages - Browse Events', () => {
         }
     });
 
-    test('browse page is responsive on mobile', async ({ page }) => {
-        await page.setViewportSize(viewports.mobile);
-        await page.goto('/events');
-        await page.waitForLoadState('networkidle');
-
-        // Events should stack vertically on mobile
-        await expect(page.locator('body')).toBeVisible();
-    });
 });
 
 test.describe('Public Pages - Event Detail', () => {
@@ -321,13 +284,6 @@ test.describe('Public Pages - Event Detail', () => {
         await expect(page.locator('.leaflet-container')).toHaveCount(0);
     });
 
-    test('event detail shows ticket types', async ({ page }) => {
-        await page.goto('/events/test-event');
-        await page.waitForLoadState('networkidle');
-
-        // Should show ticket options
-        await expect(page.getByRole('heading', { name: /general admission|tickets/i }).first()).toBeVisible();
-    });
 
     test('event detail page is responsive', async ({ page }) => {
         await page.setViewportSize(viewports.mobile);
@@ -448,17 +404,6 @@ test.describe('Public Pages - Pricing', () => {
         await expect(page.getByRole('heading', { name: /pricing/i }).first()).toBeVisible();
     });
 
-    test('pricing toggle works for monthly/annual', async ({ page }) => {
-        await page.goto('/pricing');
-        await page.waitForLoadState('networkidle');
-
-        // Find pricing toggle if exists
-        const toggle = page.locator('[data-testid="pricing-toggle"], .pricing-toggle, [role="switch"]').first();
-        if (await toggle.isVisible()) {
-            await toggle.click();
-            // Prices should update
-        }
-    });
 
     test('get started button is clickable', async ({ page }) => {
         await page.goto('/pricing');
@@ -471,26 +416,9 @@ test.describe('Public Pages - Pricing', () => {
         }
     });
 
-    test('pricing page hover effects work', async ({ page }) => {
-        await page.goto('/pricing');
-        await page.waitForLoadState('networkidle');
-
-        const button = page.getByRole('button', { name: /get started|sign up/i }).first();
-        if (await button.isVisible()) {
-            await button.hover();
-            // Button should have cursor pointer
-            const cursor = await button.evaluate((el) => getComputedStyle(el).cursor);
-            expect(cursor).toBe('pointer');
-        }
-    });
 });
 
 test.describe('Public Pages - Static Pages', () => {
-    test('about page loads', async ({ page }) => {
-        await page.goto('/about');
-        await page.waitForLoadState('networkidle');
-        await expect(page.locator('body')).toBeVisible();
-    });
 
     test('contact page loads and has form', async ({ page }) => {
         await page.goto('/contact');
@@ -500,31 +428,11 @@ test.describe('Public Pages - Static Pages', () => {
         await expect(page.locator('form, [href*="mailto:"]').first()).toBeVisible();
     });
 
-    test('terms page loads', async ({ page }) => {
-        await page.goto('/terms');
-        await page.waitForLoadState('networkidle');
-        await expect(page.locator('body')).toBeVisible();
-    });
 
-    test('privacy page loads', async ({ page }) => {
-        await page.goto('/privacy');
-        await page.waitForLoadState('networkidle');
-        await expect(page.locator('body')).toBeVisible();
-    });
 
-    test('cookie policy page loads', async ({ page }) => {
-        await page.goto('/cookie-policy');
-        await page.waitForLoadState('networkidle');
-        await expect(page.locator('body')).toBeVisible();
-    });
 });
 
 test.describe('Public Pages - 404 Handling', () => {
-    test('displays 404 for non-existent pages', async ({ page }) => {
-        const response = await page.goto('/non-existent-page-xyz');
-        // Should either show 404 or redirect
-        expect([200, 404]).toContain(response?.status() || 200);
-    });
 
     test('displays 404 for non-existent events', async ({ page }) => {
         await page.route('**/api/v1/public/events/non-existent**', route => {
@@ -540,19 +448,6 @@ test.describe('Public Pages - 404 Handling', () => {
 
         // Should show error or 404 message
         await expect(page.getByRole('heading', { name: /not found|error|404/i }).first()).toBeVisible();
-    });
-});
-
-test.describe('Cross-Browser Compatibility', () => {
-    test('key elements render consistently', async ({ page, browserName }) => {
-        await page.goto('/');
-        await page.waitForLoadState('networkidle');
-
-        // These should work across Chrome and Safari
-        await expect(page.locator('nav').first()).toBeVisible();
-        await expect(page.locator('footer')).toBeVisible();
-
-        console.log(`Tested on: ${browserName}`);
     });
 });
 

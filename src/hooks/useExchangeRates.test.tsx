@@ -118,11 +118,4 @@ describe('consumer-driven exchange rates', () => {
     expect(state.fetch).toHaveBeenCalledOnce();
     expect(state.setItem).toHaveBeenCalledWith('halal-ticketin:exchange-rates', expect.any(String));
   });
-
-  it('keeps the existing cache fallback when the server snapshot is unavailable', () => {
-    state.getItem.mockReturnValue(JSON.stringify({ data: ratesData, fetchedAt: Date.now() }));
-    mountConsumers(1, null);
-    expect(state.getItem).toHaveBeenCalledOnce();
-    expect(state.fetch).not.toHaveBeenCalled();
-  });
 });

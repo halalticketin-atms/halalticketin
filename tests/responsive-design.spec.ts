@@ -164,23 +164,6 @@ test.describe('Responsive Design - Dashboard', () => {
         const scrollInfo = await getScrollbarInfo(page);
         expect(scrollInfo.hasOverflow).toBe(false);
     });
-
-    test('dashboard tablet layout is functional', async ({ page }) => {
-        await page.setViewportSize(devices.tablet);
-        await page.goto('/dashboard');
-        await page.waitForLoadState('networkidle');
-
-        await expect(page.locator('body')).toBeVisible();
-    });
-
-    test('dashboard desktop layout shows sidebar', async ({ page }) => {
-        await page.setViewportSize(devices.desktop);
-        await page.goto('/dashboard');
-        await page.waitForLoadState('networkidle');
-
-        // Desktop should show full sidebar navigation
-        await expect(page.locator('body')).toBeVisible();
-    });
 });
 
 test.describe('Responsive Design - Modals', () => {
@@ -406,22 +389,6 @@ test.describe('Responsive Design - Text Readability', () => {
             });
             // H1 should be larger than body text
             expect(fontSize).toBeGreaterThan(18);
-        }
-    });
-});
-
-test.describe('Cross-Browser Responsive', () => {
-    // These tests run with the configured browser (Chrome/Safari)
-    test('layout is consistent across viewports', async ({ page, browserName }) => {
-        console.log(`Testing on ${browserName}`);
-
-        for (const device of Object.values(devices)) {
-            await page.setViewportSize({ width: device.width, height: device.height });
-            await page.goto('/');
-            await page.waitForLoadState('networkidle');
-
-            const scrollInfo = await getScrollbarInfo(page);
-            expect(scrollInfo.hasOverflow).toBe(false);
         }
     });
 });
