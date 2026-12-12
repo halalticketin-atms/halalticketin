@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import Image from 'next/image';
@@ -346,13 +347,66 @@ export function DashboardMobileNavContent({
     );
 }
 
+function useDrawerPreview(
+    userId: string | undefined,
+    onOverview: boolean,
+    mobileOpen: boolean,
+    onOpenChange: DashboardSidebarProps['onMobileOpenChange'],
+) {
+    const key = userId ? `halal-ticketin:drawer-preview:${userId}` : null;
+    useEffect(() => {
+        if (!mobileOpen || !key) return;
+        try {
+            localStorage.setItem(key, 'seen');
+        } catch {
+            // Storage can be unavailable in private browsing.
+        }
+    }, [key, mobileOpen]);
+
+    useEffect(() => {
+        if (!key || !onOpenChange || !onOverview || document.hidden) return;
+        const eligible = window.matchMedia('(max-width: 1023px) and (prefers-reduced-motion: no-preference)');
+        if (!eligible.matches) return;
+        try {
+            if (localStorage.getItem(key)) return;
+        } catch {
+            return;
+        }
+
+        // A gesture before the preview cancels it. During the preview it hands control to the user.
+        const listeners = new AbortController();
+        let closeTimer: number | undefined;
+        const openTimer = window.setTimeout(() => {
+            if (document.hidden || !eligible.matches || document.activeElement !== document.body ||
+                document.querySelector('[role="dialog"][data-state="open"]')) return;
+            onOpenChange(true);
+            closeTimer = window.setTimeout(() => {
+                onOpenChange(false);
+                listeners.abort();
+            }, 1400);
+        }, 450);
+
+        const cancel = () => {
+            window.clearTimeout(openTimer);
+            window.clearTimeout(closeTimer);
+            listeners.abort();
+        };
+        for (const event of ['pointerdown', 'keydown', 'wheel', 'touchstart']) {
+            window.addEventListener(event, cancel, { capture: true, passive: true, signal: listeners.signal });
+        }
+        document.addEventListener('visibilitychange', cancel, { signal: listeners.signal });
+        eligible.addEventListener('change', cancel, { signal: listeners.signal });
+        return cancel;
+    }, [key, onOverview, onOpenChange]);
+}
+
 export function DashboardSidebar({
     organizerId,
     mobileOpen = false,
     onMobileOpenChange,
 }: DashboardSidebarProps) {
     const pathname = usePathname();
-    const { signOut } = useAuth();
+    const { user, signOut } = useAuth();
     const { organizers, activeOrganizerId } = useOrganizers();
     const mainNavItems = buildDashboardNavItems(organizerId);
     const logoHref = organizerId ? buildDashboardPath(organizerId) : '/dashboard';
@@ -360,6 +414,13 @@ export function DashboardSidebar({
     // Get the current user's role for the active organizer
     const activeOrganizer = organizers.find((org) => org.id === (organizerId || activeOrganizerId));
     const userRole = (activeOrganizer?.role as OrganizerRole) || 'check_in';
+    useDrawerPreview(
+        user?.id,
+        !!organizerId && activeOrganizer?.status === 'active' && userRole !== 'check_in'
+            && pathname === buildDashboardPath(organizerId),
+        mobileOpen,
+        onMobileOpenChange,
+    );
     const closeMobileDrawer = () => onMobileOpenChange?.(false);
 
     return (
@@ -369,7 +430,7 @@ export function DashboardSidebar({
                 <Sheet open={mobileOpen} onOpenChange={onMobileOpenChange}>
                     <SheetContent
                         id="mobile-dashboard-drawer"
-                        side="left"
+                        side="right"
                         hideCloseButton
                         className="w-[min(85vw,320px)] max-w-[320px] gap-0 p-0 pt-[env(safe-area-inset-top)] lg:hidden data-[state=open]:duration-200 data-[state=closed]:duration-150"
                     >

@@ -68,14 +68,50 @@ test.beforeAll(async ({ request }) => {
   expect(await response.json()).toMatchObject({ fixture: 'mobile-dashboard-get-only' });
 });
 
-test('mobile organiser top bar shows burger, logo, Back to site and omits bottom tabs', async ({ page, context }) => {
+test('the first mobile overview previews the drawer once and then releases the page', async ({ page, context }) => {
+  await install(context);
+  await page.goto(root);
+  await expect(drawerLink(page, 'Orders & Tickets')).toBeVisible();
+  await expect(drawer(page)).toHaveCount(0);
+  await expect(menuToggle(page)).toHaveAttribute('aria-expanded', 'false');
+  await page.reload();
+  await expect(menuToggle(page)).toBeVisible();
+  await expect(drawer(page).waitFor({ state: 'visible', timeout: 2200 })).rejects.toThrow(/Timeout/);
+});
+
+test('touching the preview keeps it open for navigation', async ({ page, context }) => {
+  await install(context);
+  await page.goto(root);
+  await drawer(page).getByText('Menu', { exact: true }).tap();
+  await page.waitForTimeout(1700);
+  await drawerLink(page, 'My Events').tap();
+  await expect(page).toHaveURL(`${base}${root}/events`);
+});
+
+test('reduced motion skips the preview and leaves the menu available', async ({ page, context }) => {
+  await install(context);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto(root);
+  await expect(menuToggle(page)).toBeVisible();
+  await expect(drawer(page).waitFor({ state: 'visible', timeout: 2200 })).rejects.toThrow(/Timeout/);
+  await openDrawer(page);
+});
+
+test('mobile organiser header has a back arrow on the left and opens the menu on the right', async ({ page, context }) => {
   const issues = await install(context);
   await page.goto(`${root}/orders`);
   await expect(menuToggle(page)).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Back to site' })).toBeVisible();
+  const back = page.getByRole('link', { name: 'Back to site' });
+  await expect(back).toHaveAttribute('href', '/');
+  await expect(back).toHaveText('');
+  const logo = page.getByRole('link', { name: 'Organiser dashboard', exact: true });
+  await expect(logo).toBeVisible();
+  expect((await back.boundingBox())!.x).toBeLessThan((await logo.boundingBox())!.x);
+  expect((await menuToggle(page).boundingBox())!.x).toBeGreaterThan((await logo.boundingBox())!.x);
   await expect(page.getByText('Quick Navigation', { exact: true })).toHaveCount(0);
   await openDrawer(page);
   await expect(drawerLink(page, 'Overview')).toBeVisible();
+  await expect.poll(() => drawer(page).evaluate(el => Math.round(el.getBoundingClientRect().right - innerWidth))).toBe(0);
   await expect(drawerLink(page, 'My Events')).toBeVisible();
   await expect(drawerLink(page, 'Orders & Tickets')).toHaveAttribute('aria-current', 'page');
   await drawerLink(page, 'My Events').tap();

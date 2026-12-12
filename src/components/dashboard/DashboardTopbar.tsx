@@ -24,12 +24,6 @@ interface DashboardTopbarProps {
     onMobileMenuToggle?: () => void;
 }
 
-/**
- * Sticky application top bar above the organiser dashboard content area.
- * - Desktop (lg+): pairs with the fixed DashboardSidebar ("Back to site", Create Event, Account menu).
- * - Mobile web (< lg): replaces the floating marketing header with a burger toggle for the left
- *   organiser drawer, the brand logo on the left, and a "Back to site" button on the right.
- */
 export function DashboardTopbar({
     organizerId,
     mobileMenuOpen = false,
@@ -57,22 +51,15 @@ export function DashboardTopbar({
     return (
         <header className="sticky top-0 z-30 border-b border-border/50 bg-card/95 pt-[env(safe-area-inset-top)] lg:bg-card/80 lg:backdrop-blur-md lg:supports-[backdrop-filter]:bg-card/70">
             <div className="flex h-16 items-center gap-3 px-4 lg:px-6">
-                {/* Mobile left controls: side-panel burger + logo */}
-                <div className="flex min-w-0 items-center gap-2 lg:hidden">
-                    <button
-                        type="button"
-                        onClick={onMobileMenuToggle}
-                        aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
-                        aria-expanded={mobileMenuOpen}
-                        aria-controls="mobile-dashboard-drawer"
-                        className="inline-flex h-11 w-11 -ml-1.5 shrink-0 items-center justify-center rounded-xl text-foreground hover:bg-muted active:bg-muted/80 transition-colors touch-manipulation"
-                    >
-                        <Menu className="h-5 w-5" />
-                    </button>
+                <div className="flex w-full items-center justify-between lg:hidden">
                     <Link
-                        href={logoHref}
-                        className="flex shrink-0 items-center py-1 touch-manipulation"
+                        href="/"
+                        aria-label="Back to site"
+                        className="inline-flex size-11 items-center justify-center rounded-xl transition-colors hover:bg-muted active:bg-muted/80"
                     >
+                        <ArrowLeft className="size-5" aria-hidden="true" />
+                    </Link>
+                    <Link href={logoHref} className="flex h-11 items-center" aria-label="Organiser dashboard">
                         <Image
                             src="/logos/HTlogocr.png"
                             alt="HalalTicketin' Logo"
@@ -82,16 +69,17 @@ export function DashboardTopbar({
                             priority
                         />
                     </Link>
+                    <button
+                        type="button"
+                        onClick={onMobileMenuToggle}
+                        aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+                        aria-expanded={mobileMenuOpen}
+                        aria-controls="mobile-dashboard-drawer"
+                        className="inline-flex size-11 items-center justify-center rounded-xl transition-colors hover:bg-muted active:bg-muted/80"
+                    >
+                        <Menu className="size-5" aria-hidden="true" />
+                    </button>
                 </div>
-
-                {/* Mobile right action: Back to website */}
-                <Link
-                    href="/"
-                    className="ml-auto inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full border border-border/80 bg-background px-3.5 text-sm font-medium text-foreground shadow-2xs transition-colors hover:bg-muted active:bg-muted/80 touch-manipulation whitespace-nowrap lg:hidden"
-                >
-                    <ArrowLeft className="h-4 w-4 shrink-0" />
-                    <span>Back to site</span>
-                </Link>
 
                 {/* Desktop left action: Back to site */}
                 <Link
