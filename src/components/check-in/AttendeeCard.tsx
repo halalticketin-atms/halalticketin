@@ -1,5 +1,6 @@
 'use client';
 
+import { memo } from 'react';
 import { User, CheckCircle, Clock, Undo2, Loader2 } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -14,12 +15,12 @@ interface AttendeeCardProps {
     onUndo?: (ticketId: string) => void;
 }
 
-export function AttendeeCard({ ticket, isUpdating, onCheckIn, onUndo }: AttendeeCardProps) {
+function AttendeeCardComponent({ ticket, isUpdating, onCheckIn, onUndo }: AttendeeCardProps) {
     const isCheckedIn = ticket.checkInStatus === 'checked_in';
 
     return (
         <Card className={cn(
-            'rounded-xl border-border/60 shadow-sm transition-all duration-200',
+            'rounded-xl border-border/60 shadow-sm transition-colors duration-150',
             isCheckedIn && 'bg-emerald-50/30 dark:bg-emerald-950/15 border-emerald-200/50 dark:border-emerald-800/40'
         )}>
             <CardContent className="px-4 py-3.5">
@@ -102,3 +103,5 @@ export function AttendeeCard({ ticket, isUpdating, onCheckIn, onUndo }: Attendee
         </Card>
     );
 }
+
+export const AttendeeCard = memo(AttendeeCardComponent);

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -946,6 +946,15 @@ export default function EmailAttendeesPage() {
 
     // Step validation
     const canProceedFromEvent = !!selectedEventId;
+    const deferredAttendeeSearchQuery = useDeferredValue(attendeeSearchQuery);
+    const filteredIndividualOrders = useMemo(() => {
+        const query = deferredAttendeeSearchQuery.trim().toLowerCase();
+        if (!query) return activeOrders;
+        return activeOrders.filter((order) => (
+            (order.attendee.name?.toLowerCase() || '').includes(query) ||
+            order.attendee.email.toLowerCase().includes(query)
+        ));
+    }, [activeOrders, deferredAttendeeSearchQuery]);
     const hasAttendees = activeOrders.length > 0;
     const hasRefundedAttendees = refundedOrders.length > 0;
     const canProceedFromAudience =
@@ -1896,15 +1905,7 @@ export default function EmailAttendeesPage() {
                                                             No attendees found for this event
                                                         </p>
                                                     ) : (
-                                                        activeOrders
-                                                            .filter(order => {
-                                                                const query = attendeeSearchQuery.toLowerCase();
-                                                                return (
-                                                                    (order.attendee.name?.toLowerCase() || '').includes(query) ||
-                                                                    order.attendee.email.toLowerCase().includes(query)
-                                                                );
-                                                            })
-                                                            .map((order) => {
+                                                        filteredIndividualOrders.map((order) => {
                                                                 const isSelected = selectedAttendeeIds.has(order.id);
                                                                 return (
                                                                     <label

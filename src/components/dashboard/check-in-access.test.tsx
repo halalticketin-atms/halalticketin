@@ -5,12 +5,10 @@ const state = vi.hoisted(() => ({ role: 'check_in', status: 'active', hasOrganiz
 vi.mock('react', async (importOriginal) => ({ ...await importOriginal<typeof import('react')>(), useEffect: (effect: () => void) => state.effects.push(effect) }));
 vi.mock('next/navigation', () => ({ useParams: () => ({ organizerId: 'org' }), usePathname: () => state.pathname, useRouter: () => ({ replace: state.replace, push: vi.fn() }) }));
 vi.mock('next/dynamic', () => ({ default: () => () => null }));
-vi.mock('@/context/organizer-context', () => ({ useOrganizers: () => ({ organizers: state.hasOrganizer ? [{ id: 'org', role: state.role, status: state.status }] : [], isLoading: state.isLoading, activeOrganizerId: 'org' }) }));
+vi.mock('@/context/organizer-context', () => ({ useOrganizers: () => ({ organizers: state.hasOrganizer ? [{ id: 'org', name: 'Test Org', status: state.status, role: state.role }] : [], activeOrganizers: state.hasOrganizer ? [{ id: 'org', name: 'Test Org', status: state.status, role: state.role }] : [], isLoading: state.isLoading, activeOrganizerId: 'org', setActiveOrganizerId: vi.fn(), refresh: vi.fn() }) }));
 vi.mock('@/context/auth-context', () => ({ useAuth: () => ({ signOut: vi.fn() }) }));
-vi.mock('@/hooks/useBodyScrollLock', () => ({ useBodyScrollLock: vi.fn() }));
-vi.mock('@/hooks/useScrollVisibility', () => ({ useScrollVisibility: () => ({ isVisible: true }) }));
 import { SuspendedAccessGuard } from './SuspendedAccessGuard';
-import { MobileBottomNav } from './MobileBottomNav';
+import { DashboardMobileNavContent } from './DashboardSidebar';
 import { EventManagementAccessGuard } from './EventManagementAccessGuard';
 import { isCheckInDashboardPath } from '@/lib/organizer-path';
 beforeEach(() => { state.role = 'check_in'; state.status = 'active'; state.hasOrganizer = true; state.isLoading = false; state.pathname = '/dashboard/o/org/orders'; state.effects = []; state.replace.mockReset(); });
@@ -51,26 +49,27 @@ describe('check-in web access', () => {
     state.effects.forEach(effect => effect());
     expect(state.replace).toHaveBeenCalledWith('/dashboard/o/org/check-in');
   });
-  it('shows only check-in and More in the mobile main navigation', () => {
-    const html = renderToStaticMarkup(React.createElement(MobileBottomNav, { organizerId: 'org' }));
-    expect(html).toContain('Check-in'); expect(html).toContain('More');
+  it('shows only check-in in the mobile drawer for check-in staff', () => {
+    const html = renderToStaticMarkup(React.createElement(DashboardMobileNavContent, { organizerId: 'org' }));
+    expect(html).toContain('Check-in');
     expect(html).toContain('href="/dashboard/o/org/check-in"');
     expect(html).not.toContain('href="/dashboard/o/org/orders"');
-    for (const label of ['Overview', 'Orders', 'Analytics', 'Team', 'Credits']) expect(html).not.toContain(`>${label}<`);
+    expect(html).not.toContain('href="/events/new"');
+    for (const label of ['Overview', 'Orders &amp; Tickets', 'Analytics', 'Team', 'Credits']) expect(html).not.toContain(`>${label}<`);
     state.role = 'owner';
-    expect(renderToStaticMarkup(React.createElement(MobileBottomNav, { organizerId: 'org' }))).toContain('Overview');
+    expect(renderToStaticMarkup(React.createElement(DashboardMobileNavContent, { organizerId: 'org' }))).toContain('Overview');
   });
-  it('renders native destination links for the authorised manager before hydration', () => {
+  it('renders native destination links for the authorised manager in the mobile drawer', () => {
     state.role = 'owner';
-    const html = renderToStaticMarkup(React.createElement(MobileBottomNav, { organizerId: 'org' }));
-    for (const suffix of ['', '/events', '/orders', '/analytics']) {
+    const html = renderToStaticMarkup(React.createElement(DashboardMobileNavContent, { organizerId: 'org' }));
+    for (const suffix of ['', '/events', '/orders', '/analytics', '/team', '/check-in', '/billing', '/sponsorship']) {
       expect(html).toContain(`href="/dashboard/o/org${suffix}"`);
     }
     expect(html).toContain('aria-current="page"');
   });
-  it('waits for the organiser role before showing mobile navigation', () => {
+  it('waits for the organiser role before showing mobile drawer navigation', () => {
     state.hasOrganizer = false; state.isLoading = true;
-    expect(renderToStaticMarkup(React.createElement(MobileBottomNav, { organizerId: 'org' }))).toBe('');
+    expect(renderToStaticMarkup(React.createElement(DashboardMobileNavContent, { organizerId: 'org' }))).toBe('');
   });
   it.each(['/events/new', '/events/create', '/events/new/ai', '/events/create/registration', '/events/id/edit'])('blocks direct creation route %s', (path) => {
     state.pathname = path;

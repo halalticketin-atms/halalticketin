@@ -1,10 +1,10 @@
 'use client';
 
-import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, useSyncExternalStore } from 'react';
+import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, useDeferredValue, useSyncExternalStore } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
-import { motion, AnimatePresence } from 'framer-motion';
+import { AnimatePresence, motion } from 'motion/react';
 import {
     Search,
     Filter,
@@ -441,6 +441,20 @@ export default function OrdersPageClient({ initialData = null }: { initialData?:
     return <OrdersPageBody key={`${userId ?? 'anonymous'}:${organizerId}:${identityRevision}`} initialData={seed} sessionRevision={revision} />;
 }
 
+const EMAIL_COOLDOWN_SECONDS = 5 * 60;
+const mdViewportQuery = '(min-width: 768px)';
+const subscribeMdViewport = (onChange: () => void) => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => {};
+    const media = window.matchMedia(mdViewportQuery);
+    media.addEventListener('change', onChange);
+    return () => media.removeEventListener('change', onChange);
+};
+const getMdViewportSnapshot = () =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia(mdViewportQuery).matches
+        : null;
+const getMdViewportServerSnapshot = () => null;
+
 function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initialData: OrdersPageSeed | null; sessionRevision: number }) {
     // Once adopted, these organiser-wide resources belong to this body's account, not its filters.
     const [adoptedSeed] = useState({ data: incomingSeed, revision: sessionRevision });
@@ -462,13 +476,22 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
     const [attendeeTotal, setAttendeeTotal] = useState(0);
     const [knownAttendeeEvents, setKnownAttendeeEvents] = useState<Array<{ id: string; name: string }>>([]);
     const [searchQuery, setSearchQuery] = useState(initialUrlState.searchQuery);
+    const deferredSearchQuery = useDeferredValue(searchQuery);
     const searchInputRef = useRef<HTMLInputElement>(null);
-    const [openOrdersFilter, setOpenOrdersFilter] = useState<'status' | 'events' | 'export' | null>(null);
-    const changeOrdersFilterOpen = (filter: 'status' | 'events' | 'export', open: boolean) => {
+    const focusingSearchRef = useRef(false);
+    const [openOrdersFilter, setOpenOrdersFilter] = useState<'status' | null>(null);
+    const changeOrdersFilterOpen = (filter: 'status', open: boolean) => {
         setOpenOrdersFilter(current => open ? filter : current === filter ? null : current);
     };
     const preserveSearchFocus = (event: Event) => {
-        if (document.activeElement === searchInputRef.current) event.preventDefault();
+        if (focusingSearchRef.current || document.activeElement === searchInputRef.current) {
+            event.preventDefault();
+            focusingSearchRef.current = false;
+        }
+    };
+    const handleSearchPointerDown = () => {
+        focusingSearchRef.current = !!openOrdersFilter || !!document.querySelector('[data-slot="dropdown-menu-content"][data-state="open"]');
+        if (openOrdersFilter) setOpenOrdersFilter(null);
     };
     const [statusFilter, setStatusFilter] = useState<OrderStatusFilter>(initialUrlState.statusFilter);
     const [eventFilter, setEventFilter] = useState<string[]>(initialUrlState.eventFilter); // Multi-select event filter
@@ -539,10 +562,19 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
     const ordersReadRef = useRef({ revision: sessionRevision, accepted: initialData?.orders != null });
     const breakdownRequestVersionRef = useRef(0);
     const organizerEventsRequestVersionRef = useRef(0);
+    const prevAttendeeSearchRef = useRef(initialUrlState.searchQuery);
+    const prevWaitlistSearchRef = useRef(initialUrlState.searchQuery);
+    const lastForegroundRefreshRef = useRef(0);
+    const hasEventBreakdownsRef = useRef((initialData?.ticketBreakdown?.events?.length ?? 0) > 0);
+    const isMdViewport = useSyncExternalStore(
+        subscribeMdViewport,
+        getMdViewportSnapshot,
+        getMdViewportServerSnapshot,
+    );
 
     const [pageTab, setPageTab] = useState<OrderPageTab>(initialUrlState.pageTab);
 
-    const EMAIL_COOLDOWN_SECONDS = 5 * 60;
+
 
     useEffect(() => {
         const params = buildOrdersPageSearchParams({
@@ -640,20 +672,6 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
             }
             return { ...current, [questionId]: nextChoices };
         });
-    };
-
-    const canResendEmail = (orderId: string) => {
-        const lastSent = emailCooldowns.get(orderId);
-        if (!lastSent) return true;
-        return Date.now() - lastSent > EMAIL_COOLDOWN_SECONDS * 1000;
-    };
-
-    const getCooldownRemaining = (orderId: string) => {
-        const lastSent = emailCooldowns.get(orderId);
-        if (!lastSent) return 0;
-        const elapsed = Date.now() - lastSent;
-        const remaining = Math.ceil((EMAIL_COOLDOWN_SECONDS * 1000 - elapsed) / 1000);
-        return remaining > 0 ? remaining : 0;
     };
 
     const openEditAttendeeDialog = () => {
@@ -773,7 +791,7 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
         }
     };
 
-    const handleResendEmail = async (orderId: string) => {
+    const handleResendEmail = useCallback(async (orderId: string) => {
         const readRevision = sessionRevision;
         const isCurrentSession = () => readRevision === getAuthSessionRevision() && mountedRef.current;
         if (!isCurrentSession()) return;
@@ -782,9 +800,11 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
             toast.warning('Refunded orders cannot receive confirmation emails.');
             return;
         }
-        if (!canResendEmail(orderId)) {
+        const lastSent = emailCooldowns.get(orderId);
+        const remaining = lastSent ? Math.ceil((EMAIL_COOLDOWN_SECONDS * 1000 - (Date.now() - lastSent)) / 1000) : 0;
+        if (remaining > 0) {
             toast.warning('Please wait', {
-                description: `You can resend in ${getCooldownRemaining(orderId)} seconds.`
+                description: `You can resend in ${remaining} seconds.`
             });
             return;
         }
@@ -811,7 +831,7 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                 setIsResending(false);
             }
         }
-    };
+    }, [sessionRevision, orders, emailCooldowns, selectedOrder]);
 
     const handleOpenExportModal = (type: 'attendees' | 'emails') => {
         setExportType(type);
@@ -970,7 +990,11 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
 
     useEffect(() => {
         let isMounted = true;
+        const controller = new AbortController();
         const requestVersion = ++waitlistRequestVersionRef.current;
+        const searchChanged = prevWaitlistSearchRef.current !== searchQuery;
+        prevWaitlistSearchRef.current = searchQuery;
+
         const fetchWaitlist = async () => {
             const readRevision = sessionRevision;
             const isCurrentSession = () => readRevision === getAuthSessionRevision() && mountedRef.current;
@@ -994,6 +1018,7 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                         limit: String(WAITLIST_PAGE_SIZE),
                         offset: '0',
                     },
+                    signal: controller.signal,
                 });
                 if (!isCurrentSession() || !isMounted || requestVersion !== waitlistRequestVersionRef.current) return;
                 setWaitlistEntries(response.entries);
@@ -1002,19 +1027,30 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                 setSelectedWaitlistIds(new Set());
                 setWaitlistError(null);
             } catch (err) {
+                if (controller.signal.aborted) return;
                 if (!isCurrentSession() || !isMounted || requestVersion !== waitlistRequestVersionRef.current) return;
                 setWaitlistEntries([]);
                 setWaitlistCounts({});
                 setWaitlistTotal(0);
                 setWaitlistError(err instanceof Error ? err.message : 'Unable to load waitlist');
             } finally {
-                if (isCurrentSession() && isMounted && requestVersion === waitlistRequestVersionRef.current) setIsLoadingWaitlist(false);
+                if (!controller.signal.aborted && isCurrentSession() && isMounted && requestVersion === waitlistRequestVersionRef.current) setIsLoadingWaitlist(false);
             }
         };
+
+        if (searchChanged && pageTab === 'waitlist' && eventFilter.length === 1) {
+            const timer = setTimeout(() => { void fetchWaitlist(); }, 250);
+            return () => {
+                isMounted = false;
+                clearTimeout(timer);
+                controller.abort();
+            };
+        }
 
         void fetchWaitlist();
         return () => {
             isMounted = false;
+            controller.abort();
         };
     }, [eventFilter, organizerId, pageTab, searchQuery, waitlistRefreshKey, waitlistStatus, sessionRevision]);
 
@@ -1049,6 +1085,11 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
 
     useEffect(() => {
         const refreshForegroundData = () => {
+            const now = Date.now();
+            if (lastForegroundRefreshRef.current > 0 && now - lastForegroundRefreshRef.current < 15_000) {
+                return;
+            }
+            lastForegroundRefreshRef.current = now;
             refreshOrders();
             refreshTicketBreakdown();
             refreshOrganizerEvents();
@@ -1253,7 +1294,11 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
 
     useEffect(() => {
         let isMounted = true;
+        const controller = new AbortController();
         const requestVersion = ++attendeeRequestVersionRef.current;
+        const searchChanged = prevAttendeeSearchRef.current !== searchQuery;
+        prevAttendeeSearchRef.current = searchQuery;
+
         const fetchAttendees = async () => {
             const readRevision = sessionRevision;
             const isCurrentSession = () => readRevision === getAuthSessionRevision() && mountedRef.current;
@@ -1276,6 +1321,7 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
 
                 const response = await api.get<AttendeesResponse>('/api/v1/orders/attendees', {
                     params,
+                    signal: controller.signal,
                 });
                 if (!isCurrentSession() || !isMounted || requestVersion !== attendeeRequestVersionRef.current) {
                     return;
@@ -1293,6 +1339,7 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                 setSelectedEventQuestions(response.eventQuestions ?? []);
                 setAttendeesError(null);
             } catch (err) {
+                if (controller.signal.aborted) return;
                 if (!isCurrentSession()) return;
                 const message = err instanceof Error ? err.message : 'Unable to load attendees';
                 if (!isCurrentSession() || !isMounted || requestVersion !== attendeeRequestVersionRef.current) {
@@ -1304,15 +1351,25 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                 setSelectedEventQuestions([]);
                 setAttendeesError(message);
             } finally {
-                if (isCurrentSession() && isMounted && requestVersion === attendeeRequestVersionRef.current) {
+                if (!controller.signal.aborted && isCurrentSession() && isMounted && requestVersion === attendeeRequestVersionRef.current) {
                     setIsLoadingAttendees(false);
                 }
             }
         };
 
+        if (searchChanged && pageTab === 'attendees') {
+            const timer = setTimeout(() => { void fetchAttendees(); }, 250);
+            return () => {
+                isMounted = false;
+                clearTimeout(timer);
+                controller.abort();
+            };
+        }
+
         void fetchAttendees();
         return () => {
             isMounted = false;
+            controller.abort();
         };
     }, [organizerId, pageTab, searchQuery, statusFilter, eventFilter, answerFilters, sessionRevision]);
 
@@ -1385,12 +1442,15 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                 setIsLoadingBreakdown(false);
                 return;
             }
-            setIsLoadingBreakdown(true);
+            if (!hasEventBreakdownsRef.current) {
+                setIsLoadingBreakdown(true);
+            }
             try {
                 const response = await api.get<TicketBreakdownResponse>('/api/v1/orders/ticket-breakdown', {
                     params: { organizerId },
                 });
                 if (!isCurrentSession() || !isMounted || !isCurrentRequestVersion(requestVersion, breakdownRequestVersionRef.current)) return;
+                hasEventBreakdownsRef.current = response.events.length > 0;
                 setEventBreakdowns(response.events);
             } catch (err) {
                 if (!isCurrentSession()) return;
@@ -1482,20 +1542,24 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
         };
     }, [isDialogOpen, selectedOrder, sessionRevision]);
 
-    const filteredOrders = orders.filter(order => {
-        const matchesSearch =
-            order.orderNumber.toLowerCase().includes(searchQuery.toLowerCase()) ||
-            (order.attendee.name ?? '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-            order.attendee.email.toLowerCase().includes(searchQuery.toLowerCase()) ||
-            (order.promo?.code ?? '').toLowerCase().includes(searchQuery.toLowerCase());
-        const matchesStatus = statusFilter === 'all' || order.status === statusFilter;
-        const matchesEvent = eventFilter.length === 0 || eventFilter.includes(order.event.id);
-        return matchesSearch && matchesStatus && matchesEvent;
-    });
+    const filteredOrders = useMemo(() => {
+        const normalizedSearch = deferredSearchQuery.trim().toLowerCase();
+        return orders.filter(order => {
+            const matchesSearch = !normalizedSearch ||
+                order.orderNumber.toLowerCase().includes(normalizedSearch) ||
+                (order.attendee.name ?? '').toLowerCase().includes(normalizedSearch) ||
+                order.attendee.email.toLowerCase().includes(normalizedSearch) ||
+                (order.promo?.code ?? '').toLowerCase().includes(normalizedSearch);
+            const matchesStatus = statusFilter === 'all' || order.status === statusFilter;
+            const matchesEvent = eventFilter.length === 0 || eventFilter.includes(order.event.id);
+            return matchesSearch && matchesStatus && matchesEvent;
+        });
+    }, [orders, deferredSearchQuery, statusFilter, eventFilter]);
 
-    const filteredAttendees = attendees.filter((attendee) => {
-        return eventFilter.length === 0 || eventFilter.includes(attendee.event.id);
-    });
+    const filteredAttendees = useMemo(() => {
+        if (eventFilter.length === 0) return attendees;
+        return attendees.filter((attendee) => eventFilter.includes(attendee.event.id));
+    }, [attendees, eventFilter]);
     const hasMoreAttendees = attendees.length < attendeeTotal;
     const eventOptions = useMemo(() => {
         return buildTicketBreakdownEventOptions({
@@ -1524,7 +1588,7 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
         return buildAnswerQuestionLabelList(selectedEventQuestions, filteredAttendees);
     }, [attendeeAnswerDisplayMode, filteredAttendees, selectedEventQuestions]);
 
-    const openOrderDetails = (order: OrderResponse) => {
+    const openOrderDetails = useCallback((order: OrderResponse) => {
         setSelectedOrder(order);
         setSelectedOrderDetail(null);
         setActiveTab('details');
@@ -1533,7 +1597,18 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
         setSelectedTicketIds(new Set());
         setRefundError(null);
         setIsDialogOpen(true);
-    };
+    }, []);
+
+    const openOrderRefund = useCallback((order: OrderResponse) => {
+        setSelectedOrder(order);
+        setSelectedOrderDetail(null);
+        setActiveTab('refund');
+        setRefundType('full');
+        setPartialAmount('');
+        setSelectedTicketIds(new Set());
+        setRefundError(null);
+        setIsDialogOpen(true);
+    }, []);
 
     const detailOrder = selectedOrderDetail ?? selectedOrder;
     const detailAttendee = detailOrder?.attendee as OrderDetailResponse['attendee'] | undefined;
@@ -1608,13 +1683,13 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
 
     return (
         <div className={cn("min-h-screen bg-muted/30", initialData && styles.seeded)}>
-            <div className="container py-8">
+            <div className="container py-4 sm:py-8">
                 {/* Header */}
                 <motion.div
                     data-seed-enter={initialData ? "header" : undefined}
                     initial={initialData ? false : { opacity: 0, y: -10 }}
                     animate={{ opacity: 1, y: 0 }}
-                    className="mb-8"
+                    className="mb-6 sm:mb-8"
                 >
                     <h1 className="font-display text-3xl font-bold">Orders</h1>
                     <p className="text-muted-foreground mt-1">Manage purchases and process refunds</p>
@@ -1622,35 +1697,36 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
 
                 {/* Orders / Tickets Toggle */}
                 <div className="mb-6">
-                    <div className="inline-flex p-1 bg-muted/80 rounded-xl">
+                    <div className="grid w-full grid-cols-4 gap-0.5 p-1 bg-muted/80 rounded-xl sm:inline-flex sm:w-auto sm:gap-0">
                         {ORDER_PAGE_TABS.map((tab) => {
                             const Icon = tab.id === 'orders' ? Receipt : tab.id === 'tickets' ? Ticket : tab.id === 'waitlist' ? Mail : Users;
                             return (
                                 <button
                                     key={tab.id}
+                                    type="button"
                                     onClick={() => handlePageTabChange(tab.id)}
-                                    className={`px-4 py-2.5 text-sm font-medium rounded-lg transition-all duration-200 sm:px-6 ${pageTab === tab.id
+                                    className={`inline-flex items-center justify-center gap-1 px-1.5 py-2.5 text-xs font-medium rounded-lg transition-colors duration-150 touch-manipulation whitespace-nowrap sm:gap-2 sm:px-6 sm:text-sm ${pageTab === tab.id
                                         ? 'bg-background text-foreground shadow-sm'
                                         : 'text-muted-foreground hover:text-foreground'
                                         }`}
                                 >
-                                    <Icon className="inline-block h-4 w-4 mr-2" />
-                                    {tab.label}
+                                    <Icon className="hidden h-4 w-4 shrink-0 sm:inline-block" />
+                                    <span>{tab.label}</span>
                                 </button>
                             );
                         })}
                     </div>
                 </div>
 
-                {/* Stats Cards - Horizontal scroll on mobile */}
-                <div className="mb-8 -mx-4 px-4 md:mx-0 md:px-0">
+                {/* Stats Cards */}
+                <div className="mb-6 sm:mb-8">
                     <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
                         <motion.div
                             data-seed-enter={initialData ? "summary-0" : undefined}
                             initial={initialData ? false : { opacity: 0, y: 20 }}
                             animate={{ opacity: 1, y: 0 }}
                             transition={{ delay: 0.1 }}
-                            className="min-w-[280px] snap-start md:min-w-0"
+                            className="min-w-0"
                         >
                             <Card className="h-full bg-linear-to-br from-indigo-50 to-purple-50 dark:from-indigo-950/30 dark:to-purple-950/30 border-indigo-100 dark:border-indigo-900">
                                 <CardContent className="pt-4 pb-4">
@@ -1671,7 +1747,7 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                             initial={initialData ? false : { opacity: 0, y: 20 }}
                             animate={{ opacity: 1, y: 0 }}
                             transition={{ delay: 0.2 }}
-                            className="min-w-[280px] snap-start md:min-w-0"
+                            className="min-w-0"
                         >
                             <Card className="h-full bg-linear-to-br from-green-50 to-emerald-50 dark:from-green-950/30 dark:to-emerald-950/30 border-green-100 dark:border-green-900">
                                 <CardContent className="pt-4 pb-4">
@@ -1692,7 +1768,7 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                             initial={initialData ? false : { opacity: 0, y: 20 }}
                             animate={{ opacity: 1, y: 0 }}
                             transition={{ delay: 0.3 }}
-                            className="min-w-[280px] snap-start md:min-w-0"
+                            className="min-w-0"
                         >
                             <Card className="h-full bg-linear-to-br from-blue-50 to-cyan-50 dark:from-blue-950/30 dark:to-cyan-950/30 border-blue-100 dark:border-blue-900">
                                 <CardContent className="pt-4 pb-4">
@@ -1972,12 +2048,15 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                                             ref={searchInputRef}
                                             value={searchQuery}
                                             onChange={(e) => setSearchQuery(e.target.value)}
-                                            className="pl-9 h-10 bg-background/80 backdrop-blur"
+                                            className="pl-9 pr-10 h-10 bg-background md:bg-background/80 md:backdrop-blur"
                                         />
-                                        {searchQuery && (
+                                        {isLoadingAttendees && attendees.length > 0 ? (
+                                            <Loader2 className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 animate-spin text-muted-foreground" />
+                                        ) : searchQuery && (
                                             <Button
                                                 variant="ghost"
                                                 size="icon"
+                                                aria-label="Clear search"
                                                 className="absolute right-1 top-1/2 -translate-y-1/2 h-8 w-8"
                                                 onClick={() => setSearchQuery('')}
                                             >
@@ -1987,7 +2066,7 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                                     </div>
                                     <div className="flex flex-wrap gap-2">
                                         <Select value={statusFilter} onValueChange={(value) => setStatusFilter(value as OrderStatusFilter)}>
-                                            <SelectTrigger className="w-[150px] h-10 bg-background/80 backdrop-blur">
+                                            <SelectTrigger className="w-[150px] h-10 bg-background md:bg-background/80 md:backdrop-blur">
                                                 <Filter className="h-4 w-4 mr-2" />
                                                 <SelectValue placeholder="Status" />
                                             </SelectTrigger>
@@ -1999,70 +2078,51 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                                             </SelectContent>
                                         </Select>
 
-                                        <DropdownMenu>
+                                        <DropdownMenu modal={false}>
                                             <DropdownMenuTrigger asChild>
-                                                <Button variant="outline" className="h-10 bg-background/80 backdrop-blur">
+                                                <Button variant="outline" className="h-10 bg-background md:bg-background/80 md:backdrop-blur">
                                                     <Ticket className="h-4 w-4 mr-2" />
                                                     Events {eventFilter.length > 0 && `(${eventFilter.length})`}
                                                     <ChevronDown className="h-4 w-4 ml-2" />
                                                 </Button>
                                             </DropdownMenuTrigger>
-                                            <DropdownMenuContent align="start" className="w-56">
-                                                <div className="p-2 space-y-2 max-h-64 overflow-y-auto">
-                                                    <div
-                                                        className="flex items-center space-x-2 px-2 py-1.5 hover:bg-muted rounded cursor-pointer border-b pb-2 mb-2"
-                                                        onClick={() => updateEventFilter([])}
+                                            <DropdownMenuContent align="start" className="w-64 max-h-72 overflow-y-auto overscroll-contain">
+                                                <DropdownMenuCheckboxItem
+                                                    checked={eventFilter.length === 0}
+                                                    onCheckedChange={() => updateEventFilter([])}
+                                                    onSelect={(event) => event.preventDefault()}
+                                                    className="font-medium py-2 touch-manipulation"
+                                                >
+                                                    All Events
+                                                </DropdownMenuCheckboxItem>
+                                                {eventOptions.map((event) => (
+                                                    <DropdownMenuCheckboxItem
+                                                        key={event.id}
+                                                        checked={eventFilter.includes(event.id)}
+                                                        onCheckedChange={() => {
+                                                            if (eventFilter.includes(event.id)) {
+                                                                updateEventFilter(eventFilter.filter(id => id !== event.id));
+                                                            } else {
+                                                                updateEventFilter([...eventFilter, event.id]);
+                                                            }
+                                                        }}
+                                                        onSelect={(e) => e.preventDefault()}
+                                                        className="py-2 touch-manipulation"
                                                     >
-                                                        <Checkbox
-                                                            id="attendee-filter-event-all"
-                                                            checked={eventFilter.length === 0}
-                                                            onClick={(e) => e.stopPropagation()}
-                                                        />
-                                                        <Label
-                                                            htmlFor="attendee-filter-event-all"
-                                                            className="flex-1 cursor-pointer font-medium text-sm"
-                                                        >
-                                                            All Events
-                                                        </Label>
-                                                    </div>
-
-                                                    {eventOptions.map((event) => (
-                                                        <div
-                                                            key={event.id}
-                                                            className="flex items-center space-x-2 px-2 py-1.5 hover:bg-muted rounded cursor-pointer"
-                                                            onClick={() => {
-                                                                if (eventFilter.includes(event.id)) {
-                                                                    updateEventFilter(eventFilter.filter(id => id !== event.id));
-                                                                } else {
-                                                                    updateEventFilter([...eventFilter, event.id]);
-                                                                }
-                                                            }}
-                                                        >
-                                                            <Checkbox
-                                                                id={`attendee-filter-event-${event.id}`}
-                                                                checked={eventFilter.includes(event.id)}
-                                                                onClick={(e) => e.stopPropagation()}
-                                                            />
-                                                            <Label
-                                                                htmlFor={`attendee-filter-event-${event.id}`}
-                                                                className="flex-1 cursor-pointer font-normal text-sm"
-                                                            >
-                                                                {event.name}
-                                                            </Label>
-                                                        </div>
-                                                    ))}
-                                                </div>
+                                                        <span className="truncate">{event.name}</span>
+                                                    </DropdownMenuCheckboxItem>
+                                                ))}
                                             </DropdownMenuContent>
                                         </DropdownMenu>
 
                                         {eventFilter.length === 1 && answerFilterQuestions.map((question) => {
                                             const selectedCount = answerFilters[question.questionId]?.length ?? 0;
                                             return (
-                                                <DropdownMenu key={question.questionId}>
+                                                <DropdownMenu key={question.questionId} modal={false}>
                                                     <DropdownMenuTrigger asChild>
                                                         <Button
                                                             variant="outline"
-                                                            className="h-10 max-w-full bg-background/80 backdrop-blur"
+                                                            className="h-10 max-w-full bg-background md:bg-background/80 md:backdrop-blur"
                                                         >
                                                             <Filter className="h-4 w-4 mr-2 shrink-0" />
                                                             <span className="max-w-48 truncate">{question.label}</span>
@@ -2081,6 +2141,7 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                                                                 checked={answerFilters[question.questionId]?.includes(option.value) ?? false}
                                                                 onCheckedChange={() => toggleAnswerFilter(question.questionId, option.value)}
                                                                 onSelect={(event) => event.preventDefault()}
+                                                                className="py-2 touch-manipulation"
                                                             >
                                                                 <span className="flex min-w-0 flex-1 items-center justify-between gap-3">
                                                                     <span className="truncate">{option.value}</span>
@@ -2095,9 +2156,9 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                                             );
                                         })}
 
-                                        <DropdownMenu>
+                                        <DropdownMenu modal={false}>
                                             <DropdownMenuTrigger asChild>
-                                                <Button variant="outline" className="h-10 bg-background/80 backdrop-blur">
+                                                <Button variant="outline" className="h-10 bg-background md:bg-background/80 md:backdrop-blur">
                                                     <Download className="h-4 w-4 mr-2" />
                                                     Export
                                                     <ChevronDown className="h-4 w-4 ml-2" />
@@ -2148,7 +2209,7 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                             </div>
                         )}
 
-                        {isLoadingAttendees ? (
+                        {isLoadingAttendees && attendees.length === 0 ? (
                             <div className="flex items-center justify-center py-24">
                                 <div className="text-center">
                                     <div className="inline-block h-8 w-8 animate-spin rounded-full border-4 border-solid border-primary border-r-transparent mb-4"></div>
@@ -2171,7 +2232,8 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                                 </p>
                             </Card>
                         ) : (
-                            <>
+                            <div className={cn('space-y-4 transition-opacity duration-150', isLoadingAttendees && 'opacity-60')}>
+                                {isMdViewport !== false && (
                                 <Card className="hidden overflow-hidden md:block">
                                     <div className="overflow-x-auto">
                                         <table className="w-full text-sm">
@@ -2258,7 +2320,9 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                                         </table>
                                     </div>
                                 </Card>
+                                )}
 
+                                {isMdViewport !== true && (
                                 <div className="space-y-3 md:hidden">
                                     {filteredAttendees.map((attendee) => (
                                         <Card key={attendee.ticketId}>
@@ -2307,6 +2371,7 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                                         </Card>
                                     ))}
                                 </div>
+                                )}
 
                                 {hasMoreAttendees && (
                                     <div className="flex justify-center">
@@ -2321,7 +2386,7 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                                         </Button>
                                     </div>
                                 )}
-                            </>
+                            </div>
                         )}
                     </motion.div>
                 )}
@@ -2459,7 +2524,7 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                                 <p className="text-lg font-medium">Select an event</p>
                                 <p className="text-sm text-muted-foreground">Waitlist management works one event at a time.</p>
                             </Card>
-                        ) : isLoadingWaitlist ? (
+                        ) : isLoadingWaitlist && waitlistEntries.length === 0 ? (
                             <div className="flex justify-center py-16">
                                 <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
                             </div>
@@ -2473,7 +2538,8 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                                 <p className="text-sm text-muted-foreground">Entries will appear here when buyers join.</p>
                             </Card>
                         ) : (
-                            <>
+                            <div className={cn('space-y-3 transition-opacity duration-150', isLoadingWaitlist && 'opacity-60')}>
+                            {isMdViewport !== true && (
                             <div className="space-y-3 md:hidden">
                                 {waitlistEntries.map((entry) => {
                                     const checked = selectedWaitlistIds.has(entry.id);
@@ -2546,6 +2612,8 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                                     );
                                 })}
                             </div>
+                            )}
+                            {isMdViewport !== false && (
                             <Card className="hidden overflow-hidden border-border/80 bg-card shadow-sm md:block">
                                 <Table>
                                     <TableHeader className="bg-muted/40">
@@ -2637,6 +2705,7 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                                     </TableBody>
                                 </Table>
                             </Card>
+                            )}
                             {hasMoreWaitlistEntries && (
                                 <div className="flex justify-center pt-2">
                                     <Button
@@ -2650,7 +2719,7 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                                     </Button>
                                 </div>
                             )}
-                            </>
+                            </div>
                         )}
                     </motion.div>
                 )}
@@ -2667,17 +2736,18 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                                         <Input
                                             placeholder="Search by order ID, name, email, or promo code..."
                                             ref={searchInputRef}
-                                            // A deliberate search touch must reach the input through the filter's modal pointer lock.
+                                            // A deliberate search touch must reach the input through the status select's modal pointer lock.
                                             style={openOrdersFilter ? { pointerEvents: 'auto' } : undefined}
-                                            onPointerDown={() => setOpenOrdersFilter(null)}
+                                            onPointerDown={handleSearchPointerDown}
                                             value={searchQuery}
                                             onChange={(e) => setSearchQuery(e.target.value)}
-                                            className="pl-9 h-10 bg-background/80 backdrop-blur"
+                                            className="pl-9 pr-10 h-10 bg-background md:bg-background/80 md:backdrop-blur"
                                         />
                                         {searchQuery && (
                                             <Button
                                                 variant="ghost"
                                                 size="icon"
+                                                aria-label="Clear search"
                                                 className="absolute right-1 top-1/2 -translate-y-1/2 h-8 w-8"
                                                 onClick={() => setSearchQuery('')}
                                             >
@@ -2687,7 +2757,7 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                                     </div>
                                     <div className="flex flex-wrap gap-2">
                                         <Select open={openOrdersFilter === 'status'} onOpenChange={open => changeOrdersFilterOpen('status', open)} value={statusFilter} onValueChange={(value) => setStatusFilter(value as OrderStatusFilter)}>
-                                            <SelectTrigger className="w-[150px] h-10 bg-background/80 backdrop-blur">
+                                            <SelectTrigger className="w-[150px] h-10 bg-background md:bg-background/80 md:backdrop-blur">
                                                 <Filter className="h-4 w-4 mr-2" />
                                                 <SelectValue placeholder="Status" />
                                             </SelectTrigger>
@@ -2700,67 +2770,46 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                                         </Select>
 
                                         {/* Event Filter Dropdown */}
-                                        <DropdownMenu open={openOrdersFilter === 'events'} onOpenChange={open => changeOrdersFilterOpen('events', open)}>
+                                        <DropdownMenu modal={false}>
                                             <DropdownMenuTrigger asChild>
-                                                <Button variant="outline" className="h-10 bg-background/80 backdrop-blur">
+                                                <Button variant="outline" className="h-10 bg-background md:bg-background/80 md:backdrop-blur">
                                                     <Ticket className="h-4 w-4 mr-2" />
                                                     Events {eventFilter.length > 0 && `(${eventFilter.length})`}
                                                     <ChevronDown className="h-4 w-4 ml-2" />
                                                 </Button>
                                             </DropdownMenuTrigger>
-                                            <DropdownMenuContent align="start" className="w-56" onCloseAutoFocus={preserveSearchFocus}>
-                                                <div className="p-2 space-y-2 max-h-64 overflow-y-auto">
-                                                    {/* All Events Option */}
-                                                    <div
-                                                        className="flex items-center space-x-2 px-2 py-1.5 hover:bg-muted rounded cursor-pointer border-b pb-2 mb-2"
-                                                        onClick={() => updateEventFilter([])}
+                                            <DropdownMenuContent align="start" className="w-64 max-h-72 overflow-y-auto overscroll-contain" onCloseAutoFocus={preserveSearchFocus}>
+                                                <DropdownMenuCheckboxItem
+                                                    checked={eventFilter.length === 0}
+                                                    onCheckedChange={() => updateEventFilter([])}
+                                                    onSelect={(event) => event.preventDefault()}
+                                                    className="font-medium py-2 touch-manipulation"
+                                                >
+                                                    All Events
+                                                </DropdownMenuCheckboxItem>
+                                                {eventOptions.map((event) => (
+                                                    <DropdownMenuCheckboxItem
+                                                        key={event.id}
+                                                        checked={eventFilter.includes(event.id)}
+                                                        onCheckedChange={() => {
+                                                            if (eventFilter.includes(event.id)) {
+                                                                updateEventFilter(eventFilter.filter(id => id !== event.id));
+                                                            } else {
+                                                                updateEventFilter([...eventFilter, event.id]);
+                                                            }
+                                                        }}
+                                                        onSelect={(e) => e.preventDefault()}
+                                                        className="py-2 touch-manipulation"
                                                     >
-                                                        <Checkbox
-                                                            id="filter-event-all"
-                                                            checked={eventFilter.length === 0}
-                                                            onClick={(e) => e.stopPropagation()}
-                                                        />
-                                                        <Label
-                                                            htmlFor="filter-event-all"
-                                                            className="flex-1 cursor-pointer font-medium text-sm"
-                                                        >
-                                                            All Events
-                                                        </Label>
-                                                    </div>
-
-                                                    {eventOptions.map((event) => (
-                                                            <div
-                                                                key={event.id}
-                                                                className="flex items-center space-x-2 px-2 py-1.5 hover:bg-muted rounded cursor-pointer"
-                                                                onClick={() => {
-                                                                    if (eventFilter.includes(event.id)) {
-                                                                        updateEventFilter(eventFilter.filter(id => id !== event.id));
-                                                                    } else {
-                                                                        updateEventFilter([...eventFilter, event.id]);
-                                                                    }
-                                                                }}
-                                                            >
-                                                                <Checkbox
-                                                                    id={`filter-event-${event.id}`}
-                                                                    checked={eventFilter.includes(event.id)}
-                                                                    onClick={(e) => e.stopPropagation()}
-                                                                />
-                                                                <Label
-                                                                    htmlFor={`filter-event-${event.id}`}
-                                                                    className="flex-1 cursor-pointer font-normal text-sm"
-                                                                >
-                                                                    {event.name || "Unnamed Event"}
-                                                                </Label>
-                                                            </div>
-                                                        ))
-                                                    }
-                                                </div>
+                                                        <span className="truncate">{event.name || "Unnamed Event"}</span>
+                                                    </DropdownMenuCheckboxItem>
+                                                ))}
                                             </DropdownMenuContent>
                                         </DropdownMenu>
 
-                                        <DropdownMenu open={openOrdersFilter === 'export'} onOpenChange={open => changeOrdersFilterOpen('export', open)}>
+                                        <DropdownMenu modal={false}>
                                             <DropdownMenuTrigger asChild>
-                                                <Button variant="outline" className="h-10 bg-background/80 backdrop-blur">
+                                                <Button variant="outline" className="h-10 bg-background md:bg-background/80 md:backdrop-blur">
                                                     <Download className="h-4 w-4 mr-2" />
                                                     Export
                                                     <ChevronDown className="h-4 w-4 ml-2" />
@@ -2836,6 +2885,22 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                                         : 'Orders will appear here once customers make purchases'}
                                 </p>
                             </Card>
+                        ) : isMdViewport === false ? (
+                            <div
+                                className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-6"
+                                data-seed-enter={initialData ? "list" : undefined}
+                            >
+                                {filteredOrders.map((order) => (
+                                    <OrderCard
+                                        key={order.id}
+                                        order={order}
+                                        onViewDetails={openOrderDetails}
+                                        onResendEmail={handleResendEmail}
+                                        onRefund={openOrderRefund}
+                                        isResending={isResending}
+                                    />
+                                ))}
+                            </div>
                         ) : (
                             <motion.div
                                 className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-6"
@@ -2859,16 +2924,7 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                                                 order={order}
                                                 onViewDetails={openOrderDetails}
                                                 onResendEmail={handleResendEmail}
-                                                onRefund={(order) => {
-                                                    setSelectedOrder(order);
-                                                    setSelectedOrderDetail(null);
-                                                    setActiveTab('refund');
-                                                    setRefundType('full');
-                                                    setPartialAmount('');
-                                                    setSelectedTicketIds(new Set());
-                                                    setRefundError(null);
-                                                    setIsDialogOpen(true);
-                                                }}
+                                                onRefund={openOrderRefund}
                                                 isResending={isResending}
                                             />
                                         </motion.div>

@@ -219,6 +219,7 @@ function EventCard({
             onClick={(e) => e.stopPropagation()}
           >
             <Checkbox
+              className="relative max-lg:after:absolute max-lg:after:-inset-3"
               checked={isSelected}
               onCheckedChange={(checked) => onToggleSelect(event.id, checked === true)}
               aria-label={`Select ${event.title || 'event'}`}
@@ -238,7 +239,8 @@ function EventCard({
                 <Button
                   variant="secondary"
                   size="icon"
-                  className="h-8 w-8 bg-background/80 hover:bg-background backdrop-blur-sm shadow-sm"
+                  aria-label={`Actions for ${event.title || 'event'}`}
+                  className="h-10 w-10 lg:h-8 lg:w-8 bg-background/80 hover:bg-background lg:backdrop-blur-sm shadow-sm"
                   onClick={(e) => e.stopPropagation()}
                 >
                   <MoreHorizontal className="h-4 w-4" />

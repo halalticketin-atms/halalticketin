@@ -46,7 +46,7 @@ async function install(context: BrowserContext) {
 async function visibleSearch(page: Page) {
   const input = page.getByPlaceholder(searchPlaceholder);
   await input.waitFor();
-  // Place the field where it appears in the report, clear of both fixed navigation bars.
+  // Place the field where it appears in the report, clear of the dashboard header.
   await input.evaluate(e => window.scrollTo(0, e.getBoundingClientRect().top + scrollY - 240));
   const box = await input.boundingBox();
   expect(box).not.toBeNull();
@@ -55,53 +55,33 @@ async function visibleSearch(page: Page) {
   return { input, centre };
 }
 
-function mainNav(page: Page) { return page.locator('nav').filter({ has: page.getByText('More', { exact: true }) }); }
-function tab(page: Page, name: string) { return mainNav(page).getByRole('link', { name, exact: true }); }
+function menuToggle(page: Page) { return page.getByRole('button', { name: /navigation menu/i }); }
+function drawer(page: Page) { return page.locator('#mobile-dashboard-drawer'); }
+async function openDrawer(page: Page) {
+  await menuToggle(page).tap();
+  await expect(drawer(page)).toBeVisible();
+}
+function drawerLink(page: Page, name: string) { return drawer(page).getByRole('link', { name, exact: true }); }
 
 test.beforeAll(async ({ request }) => {
   const response = await request.get('http://127.0.0.1:3001/__mobile-fixture');
   expect(await response.json()).toMatchObject({ fixture: 'mobile-dashboard-get-only' });
 });
 
-test('one tab tap works while application JavaScript is unavailable', async ({ page, context }) => {
-  const issues = await install(context);
-  let release!: () => void;
-  const gate = new Promise<void>(resolve => { release = resolve; });
-  await context.route('**/_next/static/chunks/*.js', async route => { await gate; await route.continue().catch(() => {}); });
-  try {
-    await page.goto(`${root}/orders`, { waitUntil: 'commit' });
-    const events = mainNav(page).getByText('Events', { exact: true });
-    await events.waitFor();
-    await events.tap();
-    await expect(page).toHaveURL(`${base}${root}/events`);
-    expect(issues).toEqual([]);
-  } finally { release(); }
-});
-
-test('one tap acknowledges a destination while its route response is pending', async ({ page, context }) => {
+test('mobile organiser top bar shows burger, logo, Back to site and omits bottom tabs', async ({ page, context }) => {
   const issues = await install(context);
   await page.goto(`${root}/orders`);
-  await expect(mainNav(page)).toBeVisible();
-  let release!: () => void;
-  const gate = new Promise<void>(resolve => { release = resolve; });
-  let routeRequests = 0;
-  await context.route(`**${root}/events?**`, async route => { routeRequests++; await gate; await route.continue(); });
-  // Works on deployed buttons too, so the red check measures missing acknowledgement rather than element type.
-  const events = mainNav(page).getByText('Events', { exact: true });
-  try {
-    await events.tap();
-    await expect.poll(() => routeRequests).toBeGreaterThan(0);
-    const pending = mainNav(page).locator('[aria-busy="true"]');
-    await expect(pending).toContainText('Events');
-    await expect(pending.locator('.animate-spin')).toBeVisible();
-    const ordersColour = await mainNav(page).getByText('Orders', { exact: true }).evaluate(e => getComputedStyle(e).color);
-    expect(await pending.evaluate(e => getComputedStyle(e).color)).toBe(ordersColour);
-    expect(page.url()).toContain('/orders');
-    release();
-    await expect(page).toHaveURL(`${base}${root}/events`);
-    await expect(tab(page, 'Events')).toHaveAttribute('aria-current', 'page');
-    expect(issues).toEqual([]);
-  } finally { release(); }
+  await expect(menuToggle(page)).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Back to site' })).toBeVisible();
+  await expect(page.getByText('Quick Navigation', { exact: true })).toHaveCount(0);
+  await openDrawer(page);
+  await expect(drawerLink(page, 'Overview')).toBeVisible();
+  await expect(drawerLink(page, 'My Events')).toBeVisible();
+  await expect(drawerLink(page, 'Orders & Tickets')).toHaveAttribute('aria-current', 'page');
+  await drawerLink(page, 'My Events').tap();
+  await expect(page).toHaveURL(`${base}${root}/events`);
+  await expect(drawer(page)).toHaveCount(0);
+  expect(issues).toEqual([]);
 });
 
 test('visible search accepts its first touch and preserves focus through refresh and hydration', async ({ page, context }) => {
@@ -138,26 +118,24 @@ test('visible search accepts its first touch and preserves focus through refresh
   } finally { release(); }
 });
 
-test('repeated ordinary tab taps, input focus and browser history stay correct', async ({ page, context }) => {
+test('repeated drawer navigation, input focus and browser history stay correct', async ({ page, context }) => {
   const issues = await install(context);
   await page.goto(`${root}/orders`);
   const { input, centre } = await visibleSearch(page);
   await page.touchscreen.tap(centre.x, centre.y);
   await page.keyboard.type('Amina');
   await expect(input).toBeFocused();
-  // Re-reveal the scroll-sensitive bar with an upward scroll, then tap while the input still owns focus.
   await page.evaluate(() => window.scrollTo(0, 0));
-  for (const [name, suffix] of [['Events', '/events'], ['Analytics', '/analytics'], ['Overview', ''], ['Orders', '/orders'], ['Events', '/events'], ['Orders', '/orders']]) {
-    await tab(page, name).tap();
+  for (const [name, suffix] of [['My Events', '/events'], ['Analytics', '/analytics'], ['Overview', ''], ['Orders & Tickets', '/orders'], ['My Events', '/events'], ['Orders & Tickets', '/orders']]) {
+    await openDrawer(page);
+    await drawerLink(page, name).tap();
     await expect(page).toHaveURL(`${base}${root}${suffix}`);
-    await expect(tab(page, name)).toHaveAttribute('aria-current', 'page');
+    await expect(drawer(page)).toHaveCount(0);
   }
   await page.goBack();
   await expect(page).toHaveURL(`${base}${root}/events`);
   await page.goForward();
   await expect(page).toHaveURL(`${base}${root}/orders`);
-  await mainNav(page).getByRole('button', { name: 'More', exact: true }).tap();
-  await expect(page.getByText('Quick Navigation', { exact: true })).toBeVisible();
   expect(issues).toEqual([]);
 });
 
@@ -186,6 +164,19 @@ for (const filter of ['Status', 'Events', 'Export']) {
     expect(issues).toEqual([]);
   });
 }
+
+test('tapping an event checkbox toggles the filter and keeps the menu open', async ({ page, context }) => {
+  await install(context);
+  await page.goto(`${root}/orders`);
+  await visibleSearch(page);
+  await page.getByRole('button', { name: 'Events', exact: true }).tap();
+  const workshop = page.getByRole('menuitemcheckbox', { name: 'Fixture Workshop' });
+  await workshop.tap({ position: { x: 12, y: 16 } });
+  await expect(workshop).toBeChecked();
+  await expect(page.getByRole('menuitemcheckbox', { name: 'All Events' })).not.toBeChecked();
+  await workshop.tap();
+  await expect(page.getByRole('menuitemcheckbox', { name: 'All Events' })).toBeChecked();
+});
 
 test('closing Events does not take focus back after a quick search touch', async ({ page, context }) => {
   await install(context);
@@ -225,26 +216,24 @@ test('Orders route switches before its server data resolves and shows the loadin
   const fixture = await (await page.request.get('http://127.0.0.1:3001/__mobile-fixture')).json();
   expect(fixture.ordersDelayMs).toBe(1200);
   await page.goto(`${root}/events`);
-  await expect(mainNav(page)).toBeVisible();
-  const orders = tab(page, 'Orders');
-  await orders.tap();
+  await openDrawer(page);
+  await drawerLink(page, 'Orders & Tickets').tap();
   await expect(page).toHaveURL(`${base}${root}/orders`, { timeout: 800 });
   await expect(page.getByRole('status', { name: 'Loading dashboard', exact: true })).toBeVisible();
   await expect(page.getByPlaceholder(searchPlaceholder)).toBeVisible();
-  await expect(tab(page, 'Orders')).toHaveAttribute('aria-current', 'page');
   expect(issues).toEqual([]);
 });
 
 for (const [name, suffix, dataPath] of [
   ['Overview', '', `/api/v1/organizers/${organiserId}/credits`],
-  ['Events', '/events', `/api/v1/organizers/${organiserId}/events`],
+  ['My Events', '/events', `/api/v1/organizers/${organiserId}/events`],
   ['Analytics', '/analytics', '/api/v1/analytics/overview'],
   ['Team', '/team', `/api/v1/organizers/${organiserId}/memberships`],
   ['Check-in', '/check-in', `/api/v1/organizers/${organiserId}/events`],
-  ['Email', '/email-attendees', `/api/v1/organizers/${organiserId}/attendee-emails/history`],
+  ['Email Attendees', '/email-attendees', `/api/v1/organizers/${organiserId}/attendee-emails/history`],
   ['Credits', '/billing', `/api/v1/organizers/${organiserId}/credits`],
 ]) {
-  test(`${name} switches on one touch and shows a wheel while its page data is held`, async ({ page, context }) => {
+  test(`${name} switches from the drawer and shows a wheel while its page data is held`, async ({ page, context }) => {
     const issues = await install(context);
     await page.goto(`${root}/orders`);
     await expect(page.getByPlaceholder(searchPlaceholder)).toBeVisible();
@@ -257,11 +246,8 @@ for (const [name, suffix, dataPath] of [
       await route.fallback();
     });
     try {
-      if (['Overview', 'Events', 'Analytics'].includes(name)) await tab(page, name).tap();
-      else {
-        await mainNav(page).getByRole('button', { name: 'More', exact: true }).tap();
-        await page.getByRole('link', { name, exact: true }).filter({ has: page.locator('span') }).last().tap();
-      }
+      await openDrawer(page);
+      await drawerLink(page, name).tap();
       await expect(page).toHaveURL(`${base}${root}${suffix}`, { timeout: 800 });
       await expect.poll(() => reads).toBeGreaterThan(0);
       const wheel = page.locator('main .animate-spin');
@@ -269,46 +255,22 @@ for (const [name, suffix, dataPath] of [
       expect(await wheel.first().evaluate(e => getComputedStyle(e).animationName)).not.toBe('none');
       release();
       await expect(wheel).toHaveCount(0);
-      await expect(page.getByText('Quick Navigation', { exact: true })).toHaveCount(0);
+      await expect(drawer(page)).toHaveCount(0);
       expect(issues).toEqual([]);
     } finally { release(); }
   });
 }
 
-test('More shows a wheel while a destination route response is held', async ({ page, context }) => {
-  const issues = await install(context);
-  await page.goto(`${root}/orders`);
-  await expect(mainNav(page)).toBeVisible();
-  let release!: () => void;
-  const gate = new Promise<void>(resolve => { release = resolve; });
-  let routeRequests = 0;
-  await context.route(`**${root}/billing?**`, async route => { routeRequests++; await gate; await route.continue(); });
-  try {
-    await mainNav(page).getByRole('button', { name: 'More', exact: true }).tap();
-    await page.getByRole('link', { name: 'Credits', exact: true }).last().tap();
-    await expect.poll(() => routeRequests).toBeGreaterThan(0);
-    const more = mainNav(page).getByRole('button', { name: 'More', exact: true });
-    await expect(more).toHaveAttribute('aria-busy', 'true');
-    await expect(more.locator('.animate-spin')).toBeVisible();
-    expect(page.url()).toContain('/orders');
-    release();
-    await expect(page).toHaveURL(`${base}${root}/billing`);
-    await expect(more).not.toHaveAttribute('aria-busy', 'true');
-    expect(issues).toEqual([]);
-  } finally { release(); }
-});
-
 test('Settings switches before its client module arrives and shows the shared wheel', async ({ page, context }) => {
   const issues = await install(context);
   await page.goto(`${root}/orders`);
-  await expect(mainNav(page)).toBeVisible();
+  await openDrawer(page);
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   let chunks = 0;
   await context.route('**/_next/static/chunks/*.js', async route => { chunks++; await gate; await route.continue(); });
   try {
-    await mainNav(page).getByRole('button', { name: 'More', exact: true }).tap();
-    await page.getByRole('link', { name: 'Settings', exact: true }).last().tap();
+    await drawerLink(page, 'Settings').tap();
     await expect(page).toHaveURL(`${base}/settings`, { timeout: 800 });
     await expect.poll(() => chunks).toBeGreaterThan(0);
     await expect(page.getByRole('status', { name: 'Loading dashboard', exact: true })).toBeVisible();

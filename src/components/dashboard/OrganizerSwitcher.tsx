@@ -127,9 +127,10 @@ interface OrganizerSwitcherProps {
     variant?: 'sidebar' | 'inline';
     size?: 'sm' | 'md' | 'lg';
     showLabel?: boolean;
+    onSelect?: () => void;
 }
 
-export function OrganizerSwitcher({ variant = 'sidebar', size = 'md', showLabel = true }: OrganizerSwitcherProps) {
+export function OrganizerSwitcher({ variant = 'sidebar', size = 'md', showLabel = true, onSelect }: OrganizerSwitcherProps) {
     const router = useRouter();
     const { activeOrganizers, organizers, activeOrganizerId, setActiveOrganizerId, refresh, isLoading } = useOrganizers();
     const [showCreateDialog, setShowCreateDialog] = useState(false);
@@ -151,6 +152,7 @@ export function OrganizerSwitcher({ variant = 'sidebar', size = 'md', showLabel 
 
     const handleSelect = (organizerId: string) => {
         setActiveOrganizerId(organizerId);
+        onSelect?.();
         if (variant === 'sidebar') {
             router.push(buildDashboardPath(organizerId));
         }
@@ -159,6 +161,7 @@ export function OrganizerSwitcher({ variant = 'sidebar', size = 'md', showLabel 
     const handleOrgCreated = async (organizerId: string) => {
         setActiveOrganizerId(organizerId);
         await refresh();
+        onSelect?.();
         router.push(buildDashboardPath(organizerId));
     };
 
@@ -170,9 +173,9 @@ export function OrganizerSwitcher({ variant = 'sidebar', size = 'md', showLabel 
                         Organiser
                     </p>
                 )}
-                <DropdownMenu>
+                <DropdownMenu modal={!onSelect}>
                     <DropdownMenuTrigger asChild>
-                        <button className="w-full text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 rounded-full">
+                        <button type="button" className="w-full text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 rounded-full touch-manipulation">
                             {currentOrganizer ? (
                                 <OrgBadge
                                     name={currentOrganizer.name}
@@ -191,7 +194,7 @@ export function OrganizerSwitcher({ variant = 'sidebar', size = 'md', showLabel 
                             )}
                         </button>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="start" className="w-[280px] p-2">
+                    <DropdownMenuContent align="start" className={cn("w-[280px] p-2", onSelect && "z-[60]")}>
                         <div className="px-2 py-1.5 mb-1">
                             <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
                                 Your Organizations

@@ -520,7 +520,7 @@ export default function AnalyticsPage() {
                         variant={chartView === 'revenue' ? 'default' : 'ghost'}
                         size="sm"
                         onClick={() => setChartView('revenue')}
-                        className="h-8 w-full px-3 text-xs sm:h-7 sm:w-auto sm:text-sm"
+                        className="h-10 w-full px-3 text-xs lg:h-7 sm:w-auto sm:text-sm"
                       >
                         <DollarSign className="h-3.5 w-3.5 mr-1.5" />
                         Revenue
@@ -529,7 +529,7 @@ export default function AnalyticsPage() {
                         variant={chartView === 'tickets' ? 'default' : 'ghost'}
                         size="sm"
                         onClick={() => setChartView('tickets')}
-                        className="h-8 w-full px-3 text-xs sm:h-7 sm:w-auto sm:text-sm"
+                        className="h-10 w-full px-3 text-xs lg:h-7 sm:w-auto sm:text-sm"
                       >
                         <Ticket className="h-3.5 w-3.5 mr-1.5" />
                         Tickets
@@ -627,7 +627,7 @@ export default function AnalyticsPage() {
                                     <circle
                                       cx={point.x}
                                       cy={point.y}
-                                      r={isCompactChart ? 12 : 16}
+                                      r={isCompactChart ? 18 : 16}
                                       fill="transparent"
                                       className="cursor-pointer"
                                       onMouseEnter={() => setHoveredPoint(i)}

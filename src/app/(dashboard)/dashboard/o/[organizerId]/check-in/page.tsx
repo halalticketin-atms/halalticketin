@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Search, Users, Loader2, Calendar, ChevronRight, ScanLine, Monitor } from 'lucide-react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Button } from '@/components/ui/button';
@@ -136,6 +136,34 @@ function CheckInContent() {
     error,
   } = useCheckInTickets(selectedEvent || null);
 
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+  const [visibleAttendeeLimit, setVisibleAttendeeLimit] = useState(50);
+
+  const filteredTickets = useMemo(() => {
+    const normalizedSearch = deferredSearchQuery.trim().toLowerCase();
+    return tickets.filter((ticket) => {
+      if (!isCheckInEligibleStatus(ticket.status)) {
+        return false;
+      }
+
+      const matchesSearch =
+        !normalizedSearch ||
+        ticket.attendeeName.toLowerCase().includes(normalizedSearch) ||
+        ticket.attendeeEmail.toLowerCase().includes(normalizedSearch) ||
+        ticket.orderNumber.toLowerCase().includes(normalizedSearch);
+      const matchesStatus =
+        statusFilter === 'all' ||
+        (statusFilter === 'checked_in' && ticket.checkInStatus === 'checked_in') ||
+        (statusFilter === 'not_checked_in' && ticket.checkInStatus === 'not_checked_in');
+      return matchesSearch && matchesStatus;
+    });
+  }, [tickets, deferredSearchQuery, statusFilter]);
+
+  const visibleFilteredTickets = useMemo(
+    () => isMobile ? filteredTickets.slice(0, visibleAttendeeLimit) : filteredTickets,
+    [filteredTickets, visibleAttendeeLimit, isMobile]
+  );
+
   useEffect(() => {
     if (
       eventResolution.status === 'ready' &&
@@ -269,22 +297,6 @@ function CheckInContent() {
       </div>
     );
   }
-
-  const filteredTickets = tickets.filter((ticket) => {
-    if (!isCheckInEligibleStatus(ticket.status)) {
-      return false;
-    }
-
-    const matchesSearch =
-      ticket.attendeeName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      ticket.attendeeEmail.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      ticket.orderNumber.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesStatus =
-      statusFilter === 'all' ||
-      (statusFilter === 'checked_in' && ticket.checkInStatus === 'checked_in') ||
-      (statusFilter === 'not_checked_in' && ticket.checkInStatus === 'not_checked_in');
-    return matchesSearch && matchesStatus;
-  });
 
   const handleCheckIn = async (ticketId: string) => {
     if (!selectedEvent) {
@@ -550,7 +562,7 @@ function CheckInContent() {
 
   // Mobile/Tablet view - Immersive Scanner
   return (
-    <div className="min-h-screen flex flex-col overflow-x-hidden">
+    <div className="min-h-[calc(100dvh-4rem)] lg:min-h-screen flex flex-col overflow-x-hidden">
       {/* Scan Mode - Full Screen Immersive */}
       {mode === 'scan' && (
         <div className="flex-1 bg-black flex flex-col overflow-hidden">
@@ -563,7 +575,7 @@ function CheckInContent() {
           </div>
 
           {/* Bottom Control Bar - Always visible, docked below scanner */}
-          <div className="shrink-0 bg-black/90 backdrop-blur-xl border-t border-white/10 safe-area-pb">
+          <div className="shrink-0 bg-zinc-950/95 border-t border-white/10 safe-area-pb">
             <div className="px-4 pt-3 pb-4 space-y-3">
               <div className="flex items-center gap-3">
                 {activeEvents.length > 1 ? (
@@ -571,10 +583,10 @@ function CheckInContent() {
                     value={selectedEvent}
                     onValueChange={(value) => updateQuery('event', value)}
                   >
-                    <SelectTrigger className="w-full h-12 gap-2 bg-white/10 border-white/10 text-white text-xs backdrop-blur-md rounded-2xl px-4 font-black active:scale-95 transition-all overflow-hidden">
+                    <SelectTrigger className="w-full h-12 gap-2 bg-zinc-900 border-white/15 text-white text-xs rounded-2xl px-4 font-black active:scale-95 transition-transform overflow-hidden">
                       <SelectValue className="truncate" />
                     </SelectTrigger>
-                    <SelectContent className="bg-black/90 backdrop-blur-xl border-white/10 text-white rounded-xl">
+                    <SelectContent className="bg-zinc-950 border-white/15 text-white rounded-xl">
                       {activeEvents.map((event) => (
                         <SelectItem key={event.id} value={event.id} className="focus:bg-white/10 focus:text-white rounded-lg my-1">
                           {event.name}
@@ -628,8 +640,8 @@ function CheckInContent() {
 
       {/* Search Mode - Clean white background */}
       {mode === 'search' && (
-        <div className="flex-1 bg-background pt-(--nav-safe-offset) lg:pt-0 pb-32">
-          <div className="container pt-3 pb-6 px-4">
+        <div className="flex-1 bg-background pb-10 lg:pb-32">
+          <div className="container pt-4 lg:pt-3 pb-6 px-4">
             <CheckInHeader
               events={activeEvents}
               selectedEventId={selectedEvent}
@@ -648,11 +660,20 @@ function CheckInContent() {
                 <Input
                   placeholder="Search name, email, order..."
                   value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="h-12 pl-10 bg-card border border-border/60 rounded-xl shadow-sm transition-all"
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setVisibleAttendeeLimit(50);
+                  }}
+                  className="h-12 pl-10 bg-card border border-border/60 rounded-xl shadow-sm transition-colors"
                 />
               </div>
-              <Select value={statusFilter} onValueChange={setStatusFilter}>
+              <Select
+                value={statusFilter}
+                onValueChange={(value) => {
+                  setStatusFilter(value);
+                  setVisibleAttendeeLimit(50);
+                }}
+              >
                 <SelectTrigger className="w-[120px] h-12 bg-card border border-border/60 rounded-xl shadow-sm font-medium text-sm">
                   <SelectValue />
                 </SelectTrigger>
@@ -688,15 +709,27 @@ function CheckInContent() {
                   </CardContent>
                 </Card>
               ) : (
-                filteredTickets.map((ticket) => (
-                  <AttendeeCard
-                    key={ticket.id}
-                    ticket={ticket}
-                    isUpdating={updatingTicketId === ticket.id}
-                    onCheckIn={handleCheckIn}
-                    onUndo={handleUndo}
-                  />
-                ))
+                <>
+                  {visibleFilteredTickets.map((ticket) => (
+                    <AttendeeCard
+                      key={ticket.id}
+                      ticket={ticket}
+                      isUpdating={updatingTicketId === ticket.id}
+                      onCheckIn={handleCheckIn}
+                      onUndo={handleUndo}
+                    />
+                  ))}
+                  {isMobile && filteredTickets.length > visibleAttendeeLimit && (
+                    <div className="pt-2 flex justify-center">
+                      <Button
+                        variant="outline"
+                        onClick={() => setVisibleAttendeeLimit((current) => current + 50)}
+                      >
+                        Show more ({visibleFilteredTickets.length} of {filteredTickets.length})
+                      </Button>
+                    </div>
+                  )}
+                </>
               )}
             </div>
           </div>

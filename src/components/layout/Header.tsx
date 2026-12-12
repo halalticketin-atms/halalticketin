@@ -97,6 +97,27 @@ const sharedTransition = {
 };
 
 export function Header() {
+    const pathname = usePathname();
+    const isPreviewRoute = Boolean(
+        pathname &&
+        (/^\/events\/preview(\/|$)/.test(pathname) || /^\/events\/[^/]+\/preview$/.test(pathname))
+    );
+    const isEventWizardRoute = Boolean(
+        pathname && (pathname === '/events/create' || /^\/events\/[^/]+\/edit$/.test(pathname))
+    );
+    const isEmbedRoute = pathname?.startsWith('/embed') ?? false;
+    // Organizer dashboard uses its own dedicated app shell (sidebar/drawer + top bar)
+    // across desktop and mobile web, so the floating marketing header is omitted there.
+    const isOrgDashboard = pathname?.startsWith('/dashboard/o/') ?? false;
+
+    if (isPreviewRoute || isEventWizardRoute || isEmbedRoute || isOrgDashboard) {
+        return null;
+    }
+
+    return <HeaderInner pathname={pathname} />;
+}
+
+function HeaderInner({ pathname }: { pathname: string | null }) {
     const [isInteracting, setIsInteracting] = useState(false);
     const { isScrolled, isVisible } = useScrollVisibility({ isInteracting });
     const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -125,25 +146,10 @@ export function Header() {
         };
     }, [mobileMenuOpen]);
 
-    const pathname = usePathname();
     const router = useRouter();
     const auth = useOptionalAuth();
     const user = auth?.user ?? null;
     const isOrganizer = auth?.isOrganizer ?? false;
-    const isPreviewRoute = Boolean(
-        pathname &&
-        (/^\/events\/preview(\/|$)/.test(pathname) || /^\/events\/[^/]+\/preview$/.test(pathname))
-    );
-    const isEventWizardRoute = Boolean(pathname && (pathname === '/events/create' || /^\/events\/[^/]+\/edit$/.test(pathname)));
-    const isEmbedRoute = pathname?.startsWith('/embed');
-    // Organizer dashboard uses its own full-height sidebar + slim app top bar on
-    // desktop, so the marketing header is hidden there on lg+ (kept on mobile,
-    // where the sidebar is hidden and the hamburger menu is needed).
-    const isOrgDashboard = pathname?.startsWith('/dashboard/o/') ?? false;
-
-    if (isPreviewRoute || isEventWizardRoute || isEmbedRoute) {
-        return null;
-    }
 
     // Navigation Items with Icons and Brand Gradients
     const navLinks = [
@@ -340,9 +346,7 @@ export function Header() {
                     // Only enable transitions after mount to prevent initial stutter
                     !hasMounted && 'motion-reduce:transition-none',
                     // Start the entrance in the initial HTML so hydration does not hide the logo again.
-                    'animate-in fade-in duration-300 fill-mode-forwards',
-                    // Hidden on desktop within the organizer dashboard shell
-                    isOrgDashboard && 'lg:hidden'
+                    'animate-in fade-in duration-300 fill-mode-forwards'
                 )}
                 onMouseEnter={() => setIsInteracting(true)}
                 onMouseLeave={() => setIsInteracting(false)}

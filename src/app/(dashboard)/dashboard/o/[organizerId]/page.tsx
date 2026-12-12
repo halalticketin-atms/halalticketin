@@ -319,13 +319,13 @@ export default function DashboardPage() {
 
   return (
     <div className="min-h-screen bg-muted/30">
-      <div className="container py-8 overflow-x-hidden">
+      <div className="container py-4 sm:py-8 overflow-x-hidden">
         {/* Header */}
         <motion.div
           initial={{ opacity: 0, y: -20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.5 }}
-          className="mb-8"
+          className="mb-6 sm:mb-8"
         >
           <h1 className="font-display text-2xl sm:text-3xl font-bold">{welcomeTitle}</h1>
           <p className="text-muted-foreground mt-1">{welcomeSubtitle}</p>

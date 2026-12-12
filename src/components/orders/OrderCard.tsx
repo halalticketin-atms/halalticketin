@@ -1,6 +1,6 @@
 'use client';
 
-import { motion } from 'motion/react';
+import { memo } from 'react';
 import {
     MoreHorizontal,
     Mail,
@@ -123,7 +123,7 @@ const getTicketBreakdownLabel = (items: OrderItem[]) => {
     return visibleItems.join(' • ');
 };
 
-export function OrderCard({
+function OrderCardComponent({
     order,
     onViewDetails,
     onResendEmail,
@@ -132,15 +132,11 @@ export function OrderCard({
 }: OrderCardProps) {
     const canResend = order.status === 'completed';
 
-
     return (
         <div className="relative overflow-hidden rounded-xl">
-
-
             {/* Main card content */}
-            <motion.div
-                whileHover={{ y: -4, transition: { duration: 0.2 } }}
-                className="bg-card border rounded-xl p-5 shadow-sm hover:shadow-md transition-shadow cursor-pointer relative md:cursor-default"
+            <div
+                className="bg-card border rounded-xl p-5 shadow-sm transition-[transform,box-shadow] duration-150 cursor-pointer relative touch-manipulation [@media(hover:hover)]:hover:-translate-y-1 [@media(hover:hover)]:hover:shadow-md md:cursor-default"
                 onClick={() => onViewDetails(order)}
             >
                 {/* Header: Order number and status */}
@@ -240,7 +236,9 @@ export function OrderCard({
                 </div>
 
 
-            </motion.div>
+            </div>
         </div>
     );
 }
+
+export const OrderCard = memo(OrderCardComponent);
