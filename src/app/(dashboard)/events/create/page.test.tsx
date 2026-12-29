@@ -3,11 +3,13 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DraftEventInitial, DraftTicketType } from '@/hooks/useEventDraft';
 import type { TicketInputPayload, UpsertEventPayload } from '@/lib/events-api';
+import { readEventEditRecovery } from '@/lib/event-edit-recovery';
+import { MemoryStorage } from '@/lib/test/memory-storage';
 
 const fake = vi.hoisted(() => ({
     actions: new Map<string, () => Promise<void>>(), calls: [] as string[],
     serverHasEligibleTicket: false, update: vi.fn(), tickets: vi.fn(), publish: vi.fn(),
-    details: vi.fn(),
+    details: vi.fn(), promos: vi.fn(), deletePromo: vi.fn(), createPromo: vi.fn(), updatePromo: vi.fn(),
     currency: null as string | null, waitlistEnabled: false, ticketFailures: 0, enableFailures: 0,
     hooks: null as null | {
         cursor: number; slots: { value: unknown }[];
@@ -61,7 +63,8 @@ vi.mock('@/lib/notifications', () => ({
 vi.mock('@/lib/events-api', () => ({
     updateEventDraft: fake.update, saveEventTickets: fake.tickets, publishEvent: fake.publish,
     fetchEventDetails: fake.details,
-    fetchEventPromoCodes: vi.fn().mockResolvedValue({ promoCodes: [] }),
+    fetchEventPromoCodes: fake.promos, deletePromoCode: fake.deletePromo,
+    createPromoCode: fake.createPromo, updatePromoCode: fake.updatePromo,
 }));
 vi.mock('@/components/ui/button', () => ({ Button: ({ children, ...props }: React.ComponentProps<'button'>) => {
     const label = props['aria-label'];
@@ -93,6 +96,8 @@ beforeEach(() => {
     fake.hooks = null;
     fake.currency = null; fake.waitlistEnabled = false; fake.ticketFailures = 0; fake.enableFailures = 0;
     fake.actions.clear(); fake.calls.length = 0; fake.serverHasEligibleTicket = false;
+    fake.promos.mockReset().mockResolvedValue({ promoCodes: [] });
+    fake.deletePromo.mockReset(); fake.createPromo.mockReset(); fake.updatePromo.mockReset();
     fake.tickets.mockReset().mockImplementation(async (_id: string, payload: TicketInputPayload[]) => {
         fake.calls.push('PUT tickets');
         if (fake.currency && payload.some(row => row.currency !== fake.currency)) {
@@ -132,6 +137,87 @@ function renderStatefulWizard(props: React.ComponentProps<typeof EventWizard> = 
     };
     visit(tree);
 }
+
+describe('EventWizard promo removals', () => {
+    const promo = {
+        id: '33333333-3333-4333-8333-333333333333', code: 'SAVE10', discountType: 'percentage' as const,
+        saved: { updatedAt: '2026-12-29T10:00:00.000Z', timeZone: 'Europe/Dublin' },
+        discountValue: '10', usageLimit: 0, validFrom: '', validFromTime: '', validUntil: '', validUntilTime: '',
+    };
+    const other = { ...promo, id: '44444444-4444-4444-8444-444444444444', code: 'OTHER' };
+    const initialDraft = { ...recoveredDraft, currentStep: 4, currentSubStep: 'promoCodes', promoCodes: [promo] };
+    const props = { mode: 'edit' as const, initialDraft };
+    beforeEach(() => {
+        fake.hooks = { cursor: 0, slots: [], effects: [] };
+        fake.serverHasEligibleTicket = true;
+        vi.stubGlobal('window', { sessionStorage: new MemoryStorage() });
+        vi.stubGlobal('document', { getElementById: () => null });
+    });
+
+    it('retries a failed final removal after reload without deleting another editor’s code', async () => {
+        fake.promos.mockResolvedValue({ promoCodes: [promo, other] });
+        fake.deletePromo.mockRejectedValueOnce(new Error('Temporary error'));
+        renderStatefulWizard(props);
+        await fake.actions.get('Remove promo code SAVE10')!();
+        renderStatefulWizard(props);
+        await fake.actions.get('Update event')!();
+        expect(fake.publish).not.toHaveBeenCalled();
+        const recovery = readEventEditRecovery(eventId);
+        expect(recovery?.draft).toMatchObject({
+            promoCodes: [], removedPromos: [{ id: promo.id, updatedAt: promo.saved.updatedAt }],
+        });
+
+        fake.hooks = { cursor: 0, slots: [], effects: [] };
+        renderStatefulWizard({ mode: 'edit', initialDraft: recovery!.draft, recoveryNotice: { onDiscard: vi.fn() } });
+        await fake.actions.get('Update event')!();
+        const expected = [eventId, promo.id, promo.saved.updatedAt];
+        expect(fake.deletePromo.mock.calls).toEqual([expected, expected]);
+        expect(fake.publish).toHaveBeenCalledOnce();
+        expect(readEventEditRecovery(eventId)).toBeNull();
+    });
+
+    it('uses the original version for removal without resaving a different editor’s discount', async () => {
+        const renamed = { ...promo, code: 'VIP20', updatedAt: '2026-12-29T11:00:00.000Z' };
+        fake.promos.mockResolvedValue({ promoCodes: [renamed, { ...other, discountValue: '25' }] });
+        fake.deletePromo.mockRejectedValueOnce(new Error('This promo code has changed.'));
+        const twoCodes = { ...props, initialDraft: { ...initialDraft, promoCodes: [promo, other] } };
+        renderStatefulWizard(twoCodes);
+        await fake.actions.get('Remove promo code SAVE10')!();
+        renderStatefulWizard(twoCodes);
+        await fake.actions.get('Update event')!();
+        expect(fake.updatePromo).not.toHaveBeenCalled();
+        expect(fake.deletePromo).toHaveBeenCalledWith(eventId, promo.id, promo.saved.updatedAt);
+        expect(fake.publish).not.toHaveBeenCalled();
+    });
+
+    it('frees a code before replacing it and does not repeat the removal after a failed create', async () => {
+        const replacement = { ...promo, id: 'temp', saved: undefined, revealsHiddenTickets: true, discountValue: '0' };
+        const draft = { ...initialDraft, promoCodes: [replacement], removedPromos: [{ id: promo.id, updatedAt: promo.saved.updatedAt }] };
+        fake.promos.mockResolvedValueOnce({ promoCodes: [promo] });
+        fake.createPromo.mockRejectedValueOnce(new Error('Temporary error')).mockResolvedValue({ promoCode: other });
+        renderStatefulWizard({ mode: 'edit', initialDraft: draft, recoveryNotice: { onDiscard: vi.fn() } });
+        await fake.actions.get('Update event')!();
+        expect(fake.deletePromo).toHaveBeenCalledBefore(fake.createPromo);
+        const recovery = readEventEditRecovery(eventId);
+        expect(recovery?.draft).toMatchObject({ removedPromos: [], promoCodes: [{ id: 'temp', code: 'SAVE10' }] });
+        fake.hooks = { cursor: 0, slots: [], effects: [] };
+        renderStatefulWizard({ mode: 'edit', initialDraft: recovery!.draft, recoveryNotice: { onDiscard: vi.fn() } });
+        await fake.actions.get('Update event')!();
+        expect(fake.deletePromo).toHaveBeenCalledOnce();
+        expect(fake.createPromo).toHaveBeenCalledTimes(2);
+        expect(fake.publish).toHaveBeenCalledOnce();
+    });
+
+    it('keeps an unseen promo when a new one is saved after an incomplete load', async () => {
+        fake.promos.mockResolvedValue({ promoCodes: [other] });
+        fake.createPromo.mockResolvedValue({ promoCode: promo });
+        renderStatefulWizard({ ...props, initialDraft: { ...initialDraft, promoCodes: [{ ...promo, id: 'temp', saved: undefined }] } });
+        await fake.actions.get('Update event')!();
+        expect(fake.createPromo).toHaveBeenCalledOnce();
+        expect(fake.deletePromo).not.toHaveBeenCalled();
+        expect(fake.publish).toHaveBeenCalledOnce();
+    });
+});
 
 describe('EventWizard recovered waitlist save', () => {
     it('changes persisted currency before staging tickets for live waitlist enable', async () => {

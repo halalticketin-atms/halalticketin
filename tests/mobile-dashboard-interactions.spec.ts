@@ -168,10 +168,14 @@ test('repeated drawer navigation, input focus and browser history stay correct',
     await expect(page).toHaveURL(`${base}${root}${suffix}`);
     await expect(drawer(page)).toHaveCount(0);
   }
+  await openDrawer(page);
   await page.goBack();
   await expect(page).toHaveURL(`${base}${root}/events`);
+  await expect(drawer(page)).toHaveCount(0);
   await page.goForward();
   await expect(page).toHaveURL(`${base}${root}/orders`);
+  await expect(menuToggle(page)).toHaveAttribute('aria-expanded', 'false');
+  await expect(drawer(page)).toHaveCount(0);
   expect(issues).toEqual([]);
 });
 
@@ -332,4 +336,26 @@ test('a rapid Events search and Status search leave no pointer lock or hidden pa
   expect(await input.evaluate(e => e.closest('[aria-hidden="true"]'))).toBeNull();
   expect(await page.evaluate(() => getComputedStyle(document.body).pointerEvents)).toBe('auto');
   expect(issues).toEqual([]);
+});
+
+test('event tabs keep bulk selection within the visible list', async ({ context, page }) => {
+  await install(context);
+  const events = ['published', 'draft', 'cancelled', 'archived'].map(status => ({
+    id: status, title: status + ' workshop', status, currency: 'EUR',
+    startDatetime: '2099-06-01T10:00:00Z', timezone: 'Europe/Dublin',
+  }));
+  await page.route('**/api/v1/organizers/' + organiserId + '/events', route => route.fulfill({ json: { events } }));
+  await page.goto(root + '/events');
+  const selectAll = page.getByRole('button', { name: 'Select all' });
+  await selectAll.tap();
+  await expect(page.getByText('3 selected')).toBeVisible();
+  await page.getByRole('tab', { name: /Cancelled/ }).tap();
+  await expect(page.getByRole('checkbox', { name: 'Select cancelled workshop' })).not.toBeChecked();
+  await expect(page.getByRole('button', { name: 'Delete drafts' })).toHaveCount(0);
+  await selectAll.tap();
+  await page.getByRole('switch', { name: 'Show archived' }).tap();
+  await expect(page.getByRole('button', { name: 'Archive selected' })).toHaveCount(0);
+  await page.getByRole('tab', { name: /Past/ }).tap();
+  await expect(page.getByRole('checkbox', { name: 'Select archived workshop' })).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: 'Select cancelled workshop' })).toHaveCount(0);
 });

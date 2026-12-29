@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import Image from 'next/image';
@@ -317,6 +317,48 @@ function InviteCard({
                 <Trash2 className="h-4 w-4" />
             </Button>
         </div>
+    );
+}
+
+function CollaborationRow({ collab, index, children }: {
+    collab: HostedCollaboration | PartnerCollaboration;
+    index: number;
+    children: ReactNode;
+}) {
+    const hosted = 'partnerOrg' in collab;
+    const org = hosted ? collab.partnerOrg : collab.hostOrg;
+    return (
+        <motion.div
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: index * 0.05, duration: 0.2 }}
+            className="flex items-center gap-3 p-3 rounded-lg border bg-card"
+        >
+            <Avatar className="h-10 w-10">
+                <AvatarImage src={org.avatarUrl || undefined} />
+                <AvatarFallback className={hosted
+                    ? 'bg-primary/10 text-primary'
+                    : 'bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300'}>
+                    {org.name.slice(0, 2).toUpperCase()}
+                </AvatarFallback>
+            </Avatar>
+            <div className="flex-1 min-w-0">
+                <p className="font-medium truncate">{hosted ? org.name : collab.eventTitle}</p>
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                    {hosted ? <Calendar className="h-3 w-3" /> : <span>Hosted by</span>}
+                    {hosted
+                        ? <span className="truncate">{collab.eventTitle}</span>
+                        : <span className="font-medium text-foreground">{org.name}</span>}
+                </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+                <Badge variant={collab.status === 'accepted' ? 'default' : 'secondary'} className="text-xs">
+                    {collab.status}
+                </Badge>
+                <Badge variant="outline" className="text-xs">{collab.accessLevel}</Badge>
+                {children}
+            </div>
+        </motion.div>
     );
 }
 
@@ -782,46 +824,19 @@ export default function OrganizerTeamPage() {
                                             Partners on your events
                                         </p>
                                         {hostedCollabs.map((collab, index) => (
-                                            <motion.div
-                                                key={collab.id}
-                                                initial={{ opacity: 0, y: 8 }}
-                                                animate={{ opacity: 1, y: 0 }}
-                                                transition={{ delay: index * 0.05, duration: 0.2 }}
-                                                className="flex items-center gap-3 p-3 rounded-lg border bg-card"
-                                            >
-                                                <Avatar className="h-10 w-10">
-                                                    <AvatarImage src={collab.partnerOrg.avatarUrl || undefined} />
-                                                    <AvatarFallback className="bg-primary/10 text-primary">
-                                                        {collab.partnerOrg.name.slice(0, 2).toUpperCase()}
-                                                    </AvatarFallback>
-                                                </Avatar>
-                                                <div className="flex-1 min-w-0">
-                                                    <p className="font-medium truncate">{collab.partnerOrg.name}</p>
-                                                    <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                                                        <Calendar className="h-3 w-3" />
-                                                        <span className="truncate">{collab.eventTitle}</span>
-                                                    </div>
-                                                </div>
-                                                <div className="flex items-center gap-2 shrink-0">
-                                                    <Badge variant={collab.status === 'accepted' ? 'default' : 'secondary'} className="text-xs">
-                                                        {collab.status}
-                                                    </Badge>
-                                                    <Badge variant="outline" className="text-xs">
-                                                        {collab.accessLevel}
-                                                    </Badge>
-                                                    {canManageCollaborations && (
-                                                        <Button
-                                                            variant="ghost"
-                                                            size="sm"
-                                                            onClick={() => handleRemoveCollaboration(collab)}
-                                                            disabled={collabActionId === collab.id}
-                                                            className="text-destructive hover:text-destructive"
-                                                        >
-                                                            <Trash2 className="h-4 w-4" />
-                                                        </Button>
-                                                    )}
-                                                </div>
-                                            </motion.div>
+                                            <CollaborationRow key={collab.id} collab={collab} index={index}>
+                                                {canManageCollaborations && (
+                                                    <Button
+                                                        variant="ghost"
+                                                        size="sm"
+                                                        onClick={() => handleRemoveCollaboration(collab)}
+                                                        disabled={collabActionId === collab.id}
+                                                        className="text-destructive hover:text-destructive"
+                                                    >
+                                                        <Trash2 className="h-4 w-4" />
+                                                    </Button>
+                                                )}
+                                            </CollaborationRow>
                                         ))}
                                     </div>
                                 )}
@@ -833,54 +848,27 @@ export default function OrganizerTeamPage() {
                                             Events you&apos;re collaborating on
                                         </p>
                                         {partnerCollabs.map((collab, index) => (
-                                            <motion.div
-                                                key={collab.id}
-                                                initial={{ opacity: 0, y: 8 }}
-                                                animate={{ opacity: 1, y: 0 }}
-                                                transition={{ delay: index * 0.05, duration: 0.2 }}
-                                                className="flex items-center gap-3 p-3 rounded-lg border bg-card"
-                                            >
-                                                <Avatar className="h-10 w-10">
-                                                    <AvatarImage src={collab.hostOrg.avatarUrl || undefined} />
-                                                    <AvatarFallback className="bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300">
-                                                        {collab.hostOrg.name.slice(0, 2).toUpperCase()}
-                                                    </AvatarFallback>
-                                                </Avatar>
-                                                <div className="flex-1 min-w-0">
-                                                    <p className="font-medium truncate">{collab.eventTitle}</p>
-                                                    <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                                                        <span>Hosted by</span>
-                                                        <span className="font-medium text-foreground">{collab.hostOrg.name}</span>
+                                            <CollaborationRow key={collab.id} collab={collab} index={index}>
+                                                {collab.status === 'pending' && canRespondToCollaborations && (
+                                                    <div className="flex items-center gap-2">
+                                                        <Button
+                                                            size="sm"
+                                                            onClick={() => handleCollaborationDecision(collab, 'accepted')}
+                                                            disabled={collabActionId === collab.id}
+                                                        >
+                                                            Accept
+                                                        </Button>
+                                                        <Button
+                                                            variant="outline"
+                                                            size="sm"
+                                                            onClick={() => handleCollaborationDecision(collab, 'declined')}
+                                                            disabled={collabActionId === collab.id}
+                                                        >
+                                                            Decline
+                                                        </Button>
                                                     </div>
-                                                </div>
-                                                <div className="flex items-center gap-2 shrink-0">
-                                                    <Badge variant={collab.status === 'accepted' ? 'default' : 'secondary'} className="text-xs">
-                                                        {collab.status}
-                                                    </Badge>
-                                                    <Badge variant="outline" className="text-xs">
-                                                        {collab.accessLevel}
-                                                    </Badge>
-                                                    {collab.status === 'pending' && canRespondToCollaborations && (
-                                                        <div className="flex items-center gap-2">
-                                                            <Button
-                                                                size="sm"
-                                                                onClick={() => handleCollaborationDecision(collab, 'accepted')}
-                                                                disabled={collabActionId === collab.id}
-                                                            >
-                                                                Accept
-                                                            </Button>
-                                                            <Button
-                                                                variant="outline"
-                                                                size="sm"
-                                                                onClick={() => handleCollaborationDecision(collab, 'declined')}
-                                                                disabled={collabActionId === collab.id}
-                                                            >
-                                                                Decline
-                                                            </Button>
-                                                        </div>
-                                                    )}
-                                                </div>
-                                            </motion.div>
+                                                )}
+                                            </CollaborationRow>
                                         ))}
                                     </div>
                                 )}

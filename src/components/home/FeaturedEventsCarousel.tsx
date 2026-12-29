@@ -7,25 +7,26 @@ import { useReducedMotion } from 'motion/react';
 import { ChevronLeft, ChevronRight, Calendar, MapPin } from 'lucide-react';
 import { usePublicEvents } from '@/hooks/usePublicEvents';
 import type { PublicEventRecord } from '@/lib/events-api';
-import { getSafeTimeZone } from '@/lib/timezone';
+import { createEventDateFormatter } from '@/lib/timezone';
 import styles from './FeaturedEventsCarousel.module.css';
 
 const POSTER_RATIO = 4 / 5;
 const POSTER_SIZES = '(max-width: 639px) 82vw, (max-width: 1023px) 45vw, (max-width: 1279px) 30vw, 340px';
 
+const carouselDate = createEventDateFormatter({
+  weekday: 'short',
+  day: 'numeric',
+  month: 'short',
+  hour: 'numeric',
+  minute: '2-digit',
+  hour12: true,
+});
+
 /** Reads the date in the event's own timezone, so the day matches the venue. */
 function getDateParts(event: PublicEventRecord) {
   const date = event.startDatetime ? new Date(event.startDatetime) : null;
   if (!date || Number.isNaN(date.getTime())) return null;
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-    hour: 'numeric',
-    minute: '2-digit',
-    hour12: true,
-    timeZone: getSafeTimeZone(event.timezone),
-  }).formatToParts(date);
+  const parts = carouselDate(event.timezone).formatToParts(date);
   const part = (type: Intl.DateTimeFormatPartTypes) => parts.find(item => item.type === type)?.value ?? '';
   return {
     weekday: part('weekday'),

@@ -280,21 +280,26 @@ export const createPromoCode = async (eventId: string, data: PromoCodeInput) => 
   return api.post<{ promoCode: PromoCodeRecord }>(`/api/v1/events/${eventId}/promo-codes`, data);
 };
 
+function promoWritePath(eventId: string, promoId: string, expectedUpdatedAt?: string) {
+  assertValidEventId(eventId);
+  const query = expectedUpdatedAt ? `?expectedUpdatedAt=${encodeURIComponent(expectedUpdatedAt)}` : '';
+  return `/api/v1/events/${eventId}/promo-codes/${promoId}${query}`;
+}
+
 export const updatePromoCode = async (
   eventId: string,
   promoId: string,
-  data: Partial<PromoCodeInput>
+  data: Partial<PromoCodeInput>,
+  expectedUpdatedAt?: string
 ) => {
-  assertValidEventId(eventId);
   return api.patch<{ promoCode: PromoCodeRecord }>(
-    `/api/v1/events/${eventId}/promo-codes/${promoId}`,
+    promoWritePath(eventId, promoId, expectedUpdatedAt),
     data
   );
 };
 
-export const deletePromoCode = async (eventId: string, promoId: string) => {
-  assertValidEventId(eventId);
-  return api.delete(`/api/v1/events/${eventId}/promo-codes/${promoId}`);
+export const deletePromoCode = async (eventId: string, promoId: string, expectedUpdatedAt?: string) => {
+  return api.delete(promoWritePath(eventId, promoId, expectedUpdatedAt));
 };
 
 // ============================================================================
@@ -400,9 +405,7 @@ export const fetchPublicEvents = async (options?: {
   // Note: total is no longer returned (limit+1 pagination optimization)
   return api.get<{ events: PublicEventRecord[]; total?: number; hasMore: boolean }>(
     '/api/v1/public/events',
-    {
-      params: Object.keys(params).length > 0 ? params : undefined,
-    }
+    { params, allowGuestWithoutStorage: true }
   );
 };
 
@@ -420,12 +423,7 @@ export const fetchPublicEventBySlug = async (
   }
   return api.get<{ event: PublicEventRecord; tickets: PublicTicketRecord[] }>(
     `/api/v1/public/events/${slug}`,
-    Object.keys(headers).length > 0 || Object.keys(params).length > 0
-      ? {
-          headers: Object.keys(headers).length > 0 ? headers : undefined,
-          params: Object.keys(params).length > 0 ? params : undefined,
-        }
-      : undefined
+    { headers, params, allowGuestWithoutStorage: !options?.preview }
   );
 };
 

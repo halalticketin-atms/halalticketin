@@ -78,3 +78,11 @@ export function getBackendErrorDetails<T = Record<string, unknown>>(payload: unk
     const parsed = parseBackendError(payload);
     return parsed?.details as T | undefined;
 }
+
+export function getRetryAfterSeconds(response: Response, body: unknown) {
+    const data = body as { retryAfter?: unknown; error?: { retryAfter?: unknown } } | null;
+    for (const value of [data?.retryAfter, data?.error?.retryAfter, response.headers.get('retry-after')]) {
+        const seconds = typeof value === 'string' ? Number(value) : value;
+        if (typeof seconds === 'number' && Number.isFinite(seconds) && seconds > 0) return seconds;
+    }
+}

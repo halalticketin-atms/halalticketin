@@ -20,15 +20,12 @@ function CheckoutCancelContent() {
 
         const releasePendingOrder = async () => {
             setReleaseState('releasing');
-            const storedEmail =
-                typeof sessionStorage !== 'undefined'
-                    ? sessionStorage.getItem(`checkout_email_${orderId}`)?.trim()
-                    : '';
-            if (!storedEmail) {
-                setReleaseState('failed');
-                return;
-            }
             try {
+                const storedEmail = sessionStorage.getItem(`checkout_email_${orderId}`)?.trim();
+                if (!storedEmail) {
+                    setReleaseState('failed');
+                    return;
+                }
                 const response = await fetch(
                     `${process.env.NEXT_PUBLIC_API_URL}/api/v1/orders/${orderId}/cancel-checkout`,
                     {
@@ -46,7 +43,7 @@ function CheckoutCancelContent() {
                 const payload = await response.json().catch(() => null) as { success?: boolean } | null;
                 const isReleaseConfirmed = response.ok && payload?.success === true;
 
-                if (isReleaseConfirmed && typeof sessionStorage !== 'undefined') {
+                if (isReleaseConfirmed) {
                     try {
                         sessionStorage.removeItem(`checkout_email_${orderId}`);
                     } catch {

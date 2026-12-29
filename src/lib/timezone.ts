@@ -13,19 +13,50 @@ export const getSafeTimeZone = (timeZone?: string | null) => {
     }
 };
 
-const getTimeZoneParts = (date: Date, timeZone: string) => {
-    const formatter = new Intl.DateTimeFormat('en-US', {
-        timeZone,
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-        hour12: false,
-    });
+// Reuse the formatter across event cards, keeping the server cache bounded.
+export function createEventDateFormatter(options: Intl.DateTimeFormatOptions, locale = 'en-GB') {
+    const formatters = new Map<string, Intl.DateTimeFormat>();
+    return (zone?: string | null) => {
+        const key = zone || DEFAULT_TIMEZONE;
+        let formatter = formatters.get(key);
+        if (!formatter) {
+            formatter = new Intl.DateTimeFormat(locale, { ...options, timeZone: getSafeTimeZone(key) });
+            if (formatters.size >= 32) formatters.clear();
+            formatters.set(key, formatter);
+        }
+        return formatter;
+    };
+}
 
-    const parts = formatter.formatToParts(date);
+const eventDate = createEventDateFormatter({ weekday: 'short', day: 'numeric', month: 'long' });
+const eventDateWithYear = createEventDateFormatter({ weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' });
+const eventTime = createEventDateFormatter({ hour: '2-digit', minute: '2-digit' });
+
+export function formatEventDateTime(
+    event: { startDatetime?: string | null; timezone?: string | null },
+    includeYear = false,
+) {
+    if (!event.startDatetime) return { date: 'Date TBD', time: '' };
+    const start = new Date(event.startDatetime);
+    if (Number.isNaN(start.getTime())) return { date: 'Invalid Date', time: 'Invalid Date' };
+    return {
+        date: (includeYear ? eventDateWithYear : eventDate)(event.timezone).format(start),
+        time: eventTime(event.timezone).format(start),
+    };
+}
+
+const zoneParts = createEventDateFormatter({
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+}, 'en-US');
+
+const getTimeZoneParts = (date: Date, timeZone?: string) => {
+    const parts = zoneParts(timeZone).formatToParts(date);
     const values: Record<string, string> = {};
     for (const part of parts) {
         if (part.type !== 'literal') {
@@ -36,7 +67,7 @@ const getTimeZoneParts = (date: Date, timeZone: string) => {
     return values;
 };
 
-const getTimeZoneOffset = (date: Date, timeZone: string) => {
+const getTimeZoneOffset = (date: Date, timeZone?: string) => {
     const parts = getTimeZoneParts(date, timeZone);
     const year = Number(parts.year);
     const month = Number(parts.month);
@@ -70,9 +101,8 @@ export const toUtcIsoString = (
         return null;
     }
 
-    const safeTimeZone = getSafeTimeZone(timeZone);
     const utcDate = new Date(Date.UTC(year, month - 1, day, hour, minute, 0));
-    const offset = getTimeZoneOffset(utcDate, safeTimeZone);
+    const offset = getTimeZoneOffset(utcDate, timeZone);
     const zonedDate = new Date(utcDate.getTime() - offset);
 
     if (Number.isNaN(zonedDate.getTime())) {
@@ -95,8 +125,7 @@ export const formatDateInTimeZone = (
         return '';
     }
 
-    const safeTimeZone = getSafeTimeZone(timeZone);
-    const parts = getTimeZoneParts(date, safeTimeZone);
+    const parts = getTimeZoneParts(date, timeZone);
     if (!parts.year || !parts.month || !parts.day) {
         return '';
     }
@@ -117,8 +146,7 @@ export const formatTimeInTimeZone = (
         return '';
     }
 
-    const safeTimeZone = getSafeTimeZone(timeZone);
-    const parts = getTimeZoneParts(date, safeTimeZone);
+    const parts = getTimeZoneParts(date, timeZone);
     if (!parts.hour || !parts.minute) {
         return '';
     }

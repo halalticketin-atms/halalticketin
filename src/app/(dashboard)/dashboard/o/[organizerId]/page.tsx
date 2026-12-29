@@ -1,14 +1,18 @@
 'use client';
 
+import { buildRevenueSplitLabel, formatCurrency } from '@/lib/format-currency';
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { motion, useReducedMotion } from 'motion/react';
 import { Calendar, Ticket, DollarSign, AlertCircle, RefreshCw } from 'lucide-react';
 
-import { StatCard, EventPerformanceCards, CreditBalancePanel } from '@/components/dashboard';
+import { StatCard } from '@/components/dashboard/StatCard';
+import { EventPerformanceCards, type EventPerformanceData } from '@/components/dashboard/EventPerformanceCards';
+import { CreditBalancePanel } from '@/components/dashboard/credits/CreditBalancePanel';
 
 import { useAuth } from '@/context/auth-context';
 import { useOrganizers } from '@/context/organizer-context';
+import { subscribeToVisibleReportRefresh } from '@/hooks/useVisibleReportRefresh';
 import { useOrganizerFromParams } from '@/hooks/useOrganizerFromParams';
 import { buildDashboardPath } from '@/lib/organizer-path';
 import api from '@/lib/api';
@@ -19,8 +23,6 @@ import {
   scheduleDashboardEventsLoad,
 } from '@/lib/dashboard-stat-values';
 import { MIN_CREDITS } from '@/lib/fees';
-
-const REPORT_REFRESH_INTERVAL_MS = 30_000;
 
 interface AnalyticsStats {
   totalRevenue: number;
@@ -38,63 +40,9 @@ interface AnalyticsResponse {
   stats: AnalyticsStats;
 }
 
-interface EventPerformanceData {
-  id: string;
-  slug?: string | null;
-  title: string;
-  startDatetime: string | null;
-  venue: string | null;
-  city: string | null;
-  bannerImageUrl: string | null;
-  ticketsSold: number;
-  donationCount?: number;
-  totalTickets: number;
-  revenue: number;
-  ticketRevenue?: number;
-  donationRevenue?: number;
-  currency: string;
-  status: 'published' | 'draft' | 'cancelled' | 'archived';
-  displayStatus: 'published' | 'draft' | 'past';
-  salesTrend: number[];
-  trendPercentage: number;
-  weeklySales: Array<{
-    weekStart: string;
-    ticketsSold: number;
-    revenue: number;
-  }>;
-  ticketTypeBreakdown: Array<{
-    id: string;
-    name: string;
-    sold: number;
-    total: number;
-    revenue: number;
-    isArchived?: boolean;
-  }>;
-}
-
 interface EventsPerformanceResponse {
   events: EventPerformanceData[];
 }
-
-const formatCurrency = (amount: number, currency: string) => {
-  try {
-    return new Intl.NumberFormat('en-GB', { style: 'currency', currency }).format(amount);
-  } catch {
-    return `£${amount.toFixed(2)}`;
-  }
-};
-
-const buildRevenueSplitLabel = (
-  ticketRevenue: number,
-  donationRevenue: number,
-  currency: string
-) => {
-  if (donationRevenue > 0) {
-    return `Tickets ${formatCurrency(ticketRevenue, currency)} • Donations ${formatCurrency(donationRevenue, currency)}`;
-  }
-  // Without donations the split would just repeat the headline figure.
-  return undefined;
-};
 
 export default function DashboardPage() {
   const router = useRouter();
@@ -182,19 +130,10 @@ export default function DashboardPage() {
     return scheduleDashboardEventsLoad(loadEvents);
   }, [organizerId]);
 
-  useEffect(() => {
-    const refreshIfVisible = () => {
-      if (document.visibilityState !== 'visible') return;
-      void fetchStats(organizerId ?? null);
-      void fetchEventsPerformance(organizerId ?? null);
-    };
-    const intervalId = window.setInterval(refreshIfVisible, REPORT_REFRESH_INTERVAL_MS);
-    document.addEventListener('visibilitychange', refreshIfVisible);
-    return () => {
-      window.clearInterval(intervalId);
-      document.removeEventListener('visibilitychange', refreshIfVisible);
-    };
-  }, [organizerId]);
+  useEffect(() => subscribeToVisibleReportRefresh(() => {
+    void fetchStats(organizerId ?? null);
+    void fetchEventsPerformance(organizerId ?? null);
+  }), [organizerId]);
 
   useEffect(() => {
     if (!organizerId) {

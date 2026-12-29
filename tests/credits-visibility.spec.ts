@@ -1,97 +1,44 @@
 import { expect, test, type Page } from '@playwright/test';
+import { dublinOrganizer, mockDashboardSession } from './support/dashboard';
 
 const organizerId = 'org_credits_visibility';
 
 async function mockAuthenticatedOwner(page: Page) {
-  await page.addInitScript(() => {
-    window.localStorage.setItem('halal-ticketin-access-token', 'test-access-token');
-    window.localStorage.setItem('halal-ticketin-refresh-token', 'test-refresh-token');
+  await mockDashboardSession(page, {
+    organizerId,
+    membershipId: 'membership_123',
+    user: { id: 'user_123', email: 'owner@example.com', name: 'Owner', avatarUrl: null },
+    organizer: {
+      ...dublinOrganizer,
+      name: 'Credit Visibility Org',
+      replyToEmail: 'owner@example.com',
+      city: 'London',
+      country: 'UK',
+      defaultTimezone: 'Europe/London',
+      defaultCurrency: 'GBP',
+      feeTier: 'token',
+    },
   });
-
-  await page.route('**/api/v1/auth/me', route =>
-    route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        user: {
-          id: 'user_123',
-          email: 'owner@example.com',
-          name: 'Owner',
-          avatarUrl: null,
-        },
-        memberships: [
-          {
-            id: 'membership_123',
-            organizerId,
-            role: 'owner',
-            status: 'active',
-            eventScope: { mode: 'all', eventIds: [] },
-          },
-        ],
-        isOrganizer: true,
-      }),
-    }),
-  );
-
-  await page.route('**/api/v1/organizers', route =>
-    route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        organizers: [
-          {
-            id: organizerId,
-            name: 'Credit Visibility Org',
-            avatarUrl: null,
-            bio: null,
-            website: null,
-            replyToEmail: 'owner@example.com',
-            socialLinks: null,
-            city: 'London',
-            country: 'UK',
-            defaultTimezone: 'Europe/London',
-            defaultCurrency: 'GBP',
-            metaPixelId: null,
-            feeTier: 'token',
-            charityNumber: null,
-            isCharityVerified: false,
-            role: 'owner',
-            status: 'active',
-            membershipId: 'membership_123',
-            eventScope: { mode: 'all', eventIds: [] },
-          },
-        ],
-      }),
-    }),
-  );
 }
 
 async function mockDashboardData(page: Page) {
   await page.route('**/api/v1/analytics/overview**', route =>
-    route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        stats: {
-          totalRevenue: 0,
-          netRevenue: 0,
-          ticketRevenue: 0,
-          donationRevenue: 0,
-          ticketsSold: 0,
-          paidOrders: 0,
-          totalEvents: 0,
-          currency: 'GBP',
-        },
-      }),
-    }),
+    route.fulfill({ json: {
+      stats: {
+        totalRevenue: 0,
+        netRevenue: 0,
+        ticketRevenue: 0,
+        donationRevenue: 0,
+        ticketsSold: 0,
+        paidOrders: 0,
+        totalEvents: 0,
+        currency: 'GBP',
+      },
+    } }),
   );
 
   await page.route('**/api/v1/analytics/events-performance**', route =>
-    route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ events: [] }),
-    }),
+    route.fulfill({ json: { events: [] } }),
   );
 }
 
@@ -99,18 +46,14 @@ test('organiser billing shows available and used credits, keeping held credits i
   await mockAuthenticatedOwner(page);
 
   await page.route(`**/api/v1/organizers/${organizerId}/credits`, route =>
-    route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        balance: 96,
-        availableBalance: 96,
-        usedCredits: 25,
-        totalPurchased: 125,
-        lastPurchaseAt: '2026-01-01T00:00:00.000Z',
-        history: [],
-      }),
-    }),
+    route.fulfill({ json: {
+      balance: 96,
+      availableBalance: 96,
+      usedCredits: 25,
+      totalPurchased: 125,
+      lastPurchaseAt: '2026-01-01T00:00:00.000Z',
+      history: [],
+    } }),
   );
 
   await page.goto(`/dashboard/o/${organizerId}/billing`);
@@ -135,11 +78,7 @@ test('organiser billing shows a retryable error when credits fail to load', asyn
   await mockAuthenticatedOwner(page);
 
   await page.route(`**/api/v1/organizers/${organizerId}/credits`, route =>
-    route.fulfill({
-      status: 500,
-      contentType: 'application/json',
-      body: JSON.stringify({ message: 'Unable to load credits' }),
-    }),
+    route.fulfill({ status: 500, json: { message: 'Unable to load credits' } }),
   );
 
   await page.goto(`/dashboard/o/${organizerId}/billing`);
@@ -156,11 +95,7 @@ test('organiser dashboard suppresses low-credit warning when credits fail to loa
   await mockDashboardData(page);
 
   await page.route(`**/api/v1/organizers/${organizerId}/credits`, route =>
-    route.fulfill({
-      status: 500,
-      contentType: 'application/json',
-      body: JSON.stringify({ message: 'Unable to load credits' }),
-    }),
+    route.fulfill({ status: 500, json: { message: 'Unable to load credits' } }),
   );
 
   await page.goto(`/dashboard/o/${organizerId}`);
@@ -179,11 +114,7 @@ test('dashboard waits for its first credit panel before positioning the stats gr
   const creditsReady = new Promise<void>(resolve => { releaseCredits = resolve; });
   await page.route(`**/api/v1/organizers/${organizerId}/credits`, async route => {
     await creditsReady;
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ balance: 100, availableBalance: 100, usedCredits: 0 }),
-    });
+    await route.fulfill({ json: { balance: 100, availableBalance: 100, usedCredits: 0 } });
   });
   await page.goto(`/dashboard/o/${organizerId}`);
   try {
@@ -204,11 +135,7 @@ for (const width of [1280, 1440]) {
     await mockDashboardData(page);
 
     await page.route(`**/api/v1/organizers/${organizerId}/credits`, route =>
-      route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({ balance: 100, availableBalance: 100, usedCredits: 0 }),
-      }),
+      route.fulfill({ json: { balance: 100, availableBalance: 100, usedCredits: 0 } }),
     );
 
     await page.goto(`/dashboard/o/${organizerId}`);
@@ -229,11 +156,7 @@ test('organiser dashboard keeps the desktop switcher out of the mobile layout', 
   await mockDashboardData(page);
 
   await page.route(`**/api/v1/organizers/${organizerId}/credits`, route =>
-    route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ balance: 100, availableBalance: 100, usedCredits: 0 }),
-    }),
+    route.fulfill({ json: { balance: 100, availableBalance: 100, usedCredits: 0 } }),
   );
 
   await page.goto(`/dashboard/o/${organizerId}`);

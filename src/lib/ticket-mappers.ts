@@ -85,6 +85,7 @@ export const mapPromoCodeRecordsToDraft = (
 ): DraftPromoCode[] =>
     rows.map((promo) => ({
         id: promo.id,
+        saved: { updatedAt: promo.updatedAt, timeZone },
         code: promo.code,
         discountType: promo.discountType === 'amount' ? 'fixed' : 'percentage',
         discountValue: promo.discountValue,

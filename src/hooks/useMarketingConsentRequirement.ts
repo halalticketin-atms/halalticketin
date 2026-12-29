@@ -22,7 +22,3 @@ export function useTrackingConsentRequirement(
         return () => setConsentNeeded({ analytics: false, marketing: false });
     }, [analyticsNeeded, marketingNeeded, setConsentNeeded, source]);
 }
-
-export function useMarketingConsentRequirement(marketingNeeded: boolean, source: ConsentEventSource = 'event_page') {
-    useTrackingConsentRequirement({ marketingNeeded, source });
-}

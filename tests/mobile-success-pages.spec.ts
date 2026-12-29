@@ -1,5 +1,26 @@
 import { expect, test, type Page } from '@playwright/test';
 
+const completedOrder = {
+  orderId: 'order_123',
+  status: 'completed',
+  totalAmount: 25,
+  currency: 'EUR',
+  organizerId: 'org_123',
+  eventId: 'event_123',
+  organizerName: 'GUM Events',
+  organizerContactEmail: 'info@growingupmuslimevents.com',
+  metaPixelId: null,
+  tickets: [
+    {
+      id: 'ticket_1',
+      ticketCode: 'TICKET-ABC-123',
+      ticketType: 'General Admission',
+      attendeeName: 'Test Guest',
+      attendeeEmail: 'guest@example.com',
+    },
+  ],
+};
+
 async function getOverflowInfo(page: Page) {
   return page.evaluate(() => ({
     bodyWidth: document.body.scrollWidth,
@@ -88,30 +109,7 @@ test.describe('Mobile success pages', () => {
 
     await page.route('**/api/v1/orders/order_123/status', route => {
       expect(route.request().headers().authorization).toBe('Bearer checkout-proof');
-      route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          orderId: 'order_123',
-          status: 'completed',
-          totalAmount: 25,
-          currency: 'EUR',
-          organizerId: 'org_123',
-          eventId: 'event_123',
-          organizerName: 'GUM Events',
-          organizerContactEmail: 'info@growingupmuslimevents.com',
-          metaPixelId: null,
-          tickets: [
-            {
-              id: 'ticket_1',
-              ticketCode: 'TICKET-ABC-123',
-              ticketType: 'General Admission',
-              attendeeName: 'Test Guest',
-              attendeeEmail: 'guest@example.com',
-            },
-          ],
-        }),
-      });
+      return route.fulfill({ json: completedOrder });
     });
 
     await page.goto('/checkout/success?order_id=order_123#access=checkout-proof');
@@ -133,6 +131,42 @@ test.describe('Mobile success pages', () => {
     expect(overflow.hasOverflow).toBe(false);
     expect(overflow.bodyWidth).toBeLessThanOrEqual(overflow.viewportWidth + 2);
   });
+
+  test('receipt retries rate limits and keeps tickets only through temporary failures', async ({ page }) => {
+    const endpoint = '**/api/v1/orders/order_123/status';
+    let status = 429;
+    await page.route(endpoint, route => {
+      if (status === 429) {
+        status = 200;
+        return route.fulfill({
+          status: 429,
+          headers: { 'Retry-After': '1', 'Access-Control-Expose-Headers': 'Retry-After' },
+          json: { error: { retryAfter: 0 } },
+        });
+      }
+      return route.fulfill({ status, json: status === 200 ? completedOrder : {} });
+    });
+
+    await page.goto('/checkout/success?order_id=order_123#access=checkout-proof');
+    await expect(page.getByText(/retry automatically/i)).toBeVisible();
+    const download = page.getByRole('button', { name: /QR Code/i }).first();
+    await expect(download).toBeVisible();
+
+    status = 503;
+    const failed = page.waitForResponse(response =>
+      response.url().endsWith('/orders/order_123/status') && response.status() === 503);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await (await failed).finished();
+    await page.evaluate(() => new Promise<void>(resolve =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    await expect(download).toBeVisible();
+
+    status = 403;
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(page.getByRole('heading', { name: 'Please check your email' })).toBeVisible();
+    await expect(download).toHaveCount(0);
+  });
+
   test('expired checkout links explain how to retrieve tickets without exposing them', async ({ page }) => {
     await page.route('**/api/v1/orders/order_expired/status', route => route.fulfill({
       status: 403,

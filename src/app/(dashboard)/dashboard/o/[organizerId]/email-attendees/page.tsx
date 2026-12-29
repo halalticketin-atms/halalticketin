@@ -40,7 +40,7 @@ import {
 } from '@/components/ui/sheet';
 import { useOrganizerFromParams } from '@/hooks/useOrganizerFromParams';
 import { useOrganizerEvents, type DashboardEvent, type DashboardEventStatus } from '@/hooks/useOrganizerEvents';
-import { getSafeTimeZone } from '@/lib/timezone';
+import { createEventDateFormatter } from '@/lib/timezone';
 import { buildDashboardPath } from '@/lib/organizer-path';
 import { cn } from '@/lib/utils';
 import { api } from '@/lib/api';
@@ -146,34 +146,23 @@ const statusStyles: Record<DashboardEventStatus, { label: string; className: str
     },
 };
 
-const formatEventDate = (event: DashboardEvent) => {
-    if (!event.startDatetime) {
-        return 'Date TBD';
-    }
-    const start = new Date(event.startDatetime);
-    return start.toLocaleDateString('en-GB', {
-        day: 'numeric',
-        month: 'long',
-        year: 'numeric',
-        timeZone: getSafeTimeZone(event.timezone),
-    });
-};
+const eventDate = createEventDateFormatter({ day: 'numeric', month: 'long', year: 'numeric' });
+const subjectDate = createEventDateFormatter({ day: 'numeric', month: 'long' });
+const historyDate = new Intl.DateTimeFormat('en-GB', {
+    day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit',
+});
 
-const formatEventLocation = (event: DashboardEvent) => {
-    if (event.locationType === 'online') {
-        return 'Online event';
-    }
-    if (event.venue && event.city) {
-        return `${event.venue}, ${event.city}`;
-    }
-    if (event.venue) {
-        return event.venue;
-    }
-    if (event.city) {
-        return event.city;
-    }
-    return 'Location TBD';
-};
+function formatDate(value: string, formatter: Intl.DateTimeFormat) {
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? 'Invalid Date' : formatter.format(date);
+}
+
+const formatEventDate = (event: DashboardEvent) =>
+    event.startDatetime ? formatDate(event.startDatetime, eventDate(event.timezone)) : 'Date TBD';
+
+const formatEventLocation = (event: DashboardEvent) => event.locationType === 'online'
+    ? 'Online event'
+    : [event.venue, event.city].filter(Boolean).join(', ') || 'Location TBD';
 
 const historyAudienceLabels: Record<EmailHistorySummary['audience'], string> = {
     all: 'All attendees',
@@ -182,26 +171,11 @@ const historyAudienceLabels: Record<EmailHistorySummary['audience'], string> = {
     refunded: 'Refunded attendees',
 };
 
-const formatHistoryDate = (value: string) =>
-    new Date(value).toLocaleString('en-GB', {
-        day: 'numeric',
-        month: 'long',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-    });
+const formatHistoryDate = (value: string) => formatDate(value, historyDate);
 
 const buildSubject = (event: DashboardEvent | null) => {
-    if (!event) {
-        return 'Event update';
-    }
-    const date = event.startDatetime
-        ? new Date(event.startDatetime).toLocaleDateString('en-GB', {
-            day: 'numeric',
-            month: 'long',
-            timeZone: getSafeTimeZone(event.timezone),
-        })
-        : null;
+    if (!event) return 'Event update';
+    const date = event.startDatetime ? formatDate(event.startDatetime, subjectDate(event.timezone)) : null;
     const title = event.title ?? 'your event';
     return `Update for ${title}${date ? ` - ${date}` : ''}`;
 };
@@ -384,14 +358,22 @@ const extractImageIdsFromMarkup = (message: string) => {
 
 const createEmailImageId = () => `image_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
-type Step = 'event' | 'audience' | 'compose' | 'send';
+const STEPS = [
+    { id: 'event', label: 'Event', icon: Calendar, description: "Choose which event you're messaging about" },
+    { id: 'audience', label: 'Audience', icon: Users, description: 'Select who should receive this email' },
+    { id: 'compose', label: 'Message', icon: Mail, description: 'Write your email subject and message' },
+    { id: 'send', label: 'Review & Send', icon: Send, description: 'Review your email and send it' },
+] as const;
+type Step = (typeof STEPS)[number]['id'];
 
-const STEPS: { id: Step; label: string; icon: React.ElementType }[] = [
-    { id: 'event', label: 'Event', icon: Calendar },
-    { id: 'audience', label: 'Audience', icon: Users },
-    { id: 'compose', label: 'Message', icon: Mail },
-    { id: 'send', label: 'Review & Send', icon: Send },
-];
+const textStyles = [
+    { command: 'bold', label: 'Bold', icon: Bold },
+    { command: 'italic', label: 'Italic', icon: Italic },
+    { command: 'underline', label: 'Underline', icon: Underline },
+] as const;
+
+const attendeeCount = (count: number, empty: string) =>
+    count ? `${count} attendee${count !== 1 ? 's' : ''}` : empty;
 
 interface StepIndicatorProps {
     steps: typeof STEPS;
@@ -546,14 +528,13 @@ export default function EmailAttendeesPage() {
     const [isSending, setIsSending] = useState(false);
     const [sendSuccessMessage, setSendSuccessMessage] = useState<string | null>(null);
     const [history, setHistory] = useState<EmailHistorySummary[]>([]);
-    const [isLoadingHistory, setIsLoadingHistory] = useState(false);
-    const [isLoadingMoreHistory, setIsLoadingMoreHistory] = useState(false);
+    const [historyLoading, setHistoryLoading] = useState<'initial' | 'more' | null>(null);
+    const isLoadingMoreHistory = historyLoading === 'more';
     const [hasMoreHistory, setHasMoreHistory] = useState(false);
     const [selectedHistory, setSelectedHistory] = useState<EmailHistoryDetail | null>(null);
     const [isHistorySheetOpen, setIsHistorySheetOpen] = useState(false);
-    const [isLoadingHistoryDetail, setIsLoadingHistoryDetail] = useState(false);
-    const [isRefreshingHistoryRecipients, setIsRefreshingHistoryRecipients] = useState(false);
-    const [isLoadingMoreRecipients, setIsLoadingMoreRecipients] = useState(false);
+    const [detailLoading, setDetailLoading] = useState<'initial' | 'refresh' | 'more' | null>(null);
+    const isRefreshingHistoryRecipients = detailLoading === 'refresh';
     const [recipientSearchInput, setRecipientSearchInput] = useState('');
     const historyRequestIdRef = useRef(0);
     const historyDetailRequestIdRef = useRef(0);
@@ -667,7 +648,21 @@ export default function EmailAttendeesPage() {
     }, [selectedImage]);
 
     useEffect(() => {
-        syncEditorImageSelection();
+        const editor = messageEditorRef.current;
+        if (!editor) {
+            return;
+        }
+
+        editor.querySelectorAll<HTMLElement>('[data-email-image-id]').forEach((node) => {
+            const imageElement = node.querySelector('img');
+            if (!imageElement) {
+                return;
+            }
+
+            const isSelected = node.dataset.emailImageId === selectedImageId;
+            imageElement.style.borderColor = isSelected ? 'rgba(13, 148, 136, 0.92)' : 'rgba(15, 23, 42, 0.08)';
+            imageElement.style.boxShadow = isSelected ? '0 0 0 3px rgba(13, 148, 136, 0.18)' : 'none';
+        });
     }, [images, message, selectedImageId]);
 
     useEffect(() => {
@@ -678,81 +673,40 @@ export default function EmailAttendeesPage() {
         };
     }, []);
 
-    const loadHistory = async (options?: {
-        broadcastIdToOpen?: string;
-        offset?: number;
-        append?: boolean;
-    }) => {
+    const loadHistory = async (offset = 0) => {
+        const requestId = ++historyRequestIdRef.current;
         if (!organizerId) {
-            historyRequestIdRef.current += 1;
             setHistory([]);
             setHasMoreHistory(false);
             return;
         }
 
-        const offset = options?.offset ?? 0;
-        const append = options?.append ?? false;
-        const broadcastIdToOpen = options?.broadcastIdToOpen;
-        const requestId = historyRequestIdRef.current + 1;
-        historyRequestIdRef.current = requestId;
-
-        if (append) {
-            setIsLoadingMoreHistory(true);
-        } else {
-            setIsLoadingHistory(true);
-        }
+        const append = offset > 0;
+        setHistoryLoading(append ? 'more' : 'initial');
         try {
             const response = await api.get<{ history: EmailHistorySummary[] }>(
                 `/api/v1/organizers/${organizerId}/attendee-emails/history`,
-                {
-                    params: {
-                        limit: String(HISTORY_PAGE_SIZE),
-                        offset: String(offset),
-                    },
-                }
+                { params: { limit: String(HISTORY_PAGE_SIZE), offset: String(offset) } },
             );
 
-            if (requestId !== historyRequestIdRef.current) {
-                return;
-            }
+            if (requestId !== historyRequestIdRef.current) return;
 
             const nextHistory = response.history || [];
-            let mergedHistory: EmailHistorySummary[] = nextHistory;
-            setHistory((current) => {
-                mergedHistory = append ? [...current, ...nextHistory] : nextHistory;
-                return mergedHistory;
-            });
+            setHistory((current) => append ? [...current, ...nextHistory] : nextHistory);
             setHasMoreHistory(nextHistory.length === HISTORY_PAGE_SIZE);
-
-            if (broadcastIdToOpen) {
-                const matched = mergedHistory.find((item) => item.id === broadcastIdToOpen);
-                if (matched) {
-                    void loadHistoryDetail(matched.id);
-                }
-            }
         } catch (err) {
-            if (requestId !== historyRequestIdRef.current) {
-                return;
-            }
+            if (requestId !== historyRequestIdRef.current) return;
             console.error('Failed to fetch email history:', err);
             if (!append) {
                 setHistory([]);
                 setHasMoreHistory(false);
             }
         } finally {
-            if (requestId === historyRequestIdRef.current) {
-                if (append) {
-                    setIsLoadingMoreHistory(false);
-                } else {
-                    setIsLoadingHistory(false);
-                }
-            }
+            if (requestId === historyRequestIdRef.current) setHistoryLoading(null);
         }
     };
 
-    const refreshHistory = useEffectEvent(async () => {
-        await loadHistory();
-    });
+    const refreshHistory = useEffectEvent(() => loadHistory());
 
     const loadHistoryDetail = async (
         broadcastId: string,
@@ -770,16 +724,11 @@ export default function EmailAttendeesPage() {
         const search = options?.search?.trim() ?? '';
         const append = options?.append ?? false;
         const isSameBroadcastRefresh = !append && isHistorySheetOpen && selectedHistory?.id === broadcastId;
-        const requestId = historyDetailRequestIdRef.current + 1;
-        historyDetailRequestIdRef.current = requestId;
-
-        if (append) {
-            setIsLoadingMoreRecipients(true);
-        } else if (isSameBroadcastRefresh) {
-            setIsRefreshingHistoryRecipients(true);
-        } else {
+        const requestId = ++historyDetailRequestIdRef.current;
+        const mode = append ? 'more' : isSameBroadcastRefresh ? 'refresh' : 'initial';
+        setDetailLoading(mode);
+        if (mode === 'initial') {
             setSelectedHistory(null);
-            setIsLoadingHistoryDetail(true);
             setIsHistorySheetOpen(true);
         }
 
@@ -795,9 +744,7 @@ export default function EmailAttendeesPage() {
                 }
             );
 
-            if (requestId !== historyDetailRequestIdRef.current) {
-                return;
-            }
+            if (requestId !== historyDetailRequestIdRef.current) return;
 
             setSelectedHistory((current) => {
                 if (append && current?.id === response.broadcast.id) {
@@ -810,32 +757,19 @@ export default function EmailAttendeesPage() {
                 return response.broadcast;
             });
         } catch (err) {
-            if (requestId !== historyDetailRequestIdRef.current) {
-                return;
-            }
+            if (requestId !== historyDetailRequestIdRef.current) return;
             toast.error(err);
-            if (!append && !isSameBroadcastRefresh) {
-                setIsHistorySheetOpen(false);
-            }
+            if (mode === 'initial') setIsHistorySheetOpen(false);
         } finally {
-            if (requestId === historyDetailRequestIdRef.current) {
-                if (append) {
-                    setIsLoadingMoreRecipients(false);
-                } else if (isSameBroadcastRefresh) {
-                    setIsRefreshingHistoryRecipients(false);
-                } else {
-                    setIsLoadingHistoryDetail(false);
-                }
-            }
+            if (requestId === historyDetailRequestIdRef.current) setDetailLoading(null);
         }
     };
 
     const openHistoryDetail = (broadcastId: string) => {
         setRecipientSearchInput('');
-        void loadHistoryDetail(broadcastId, { offset: 0, search: '' });
+        void loadHistoryDetail(broadcastId);
     };
 
-    // Debounced dynamic search — fires as the user types
     useEffect(() => {
         if (!selectedHistory) {
             return;
@@ -849,10 +783,7 @@ export default function EmailAttendeesPage() {
         }
 
         const timer = setTimeout(() => {
-            void loadHistoryDetail(selectedHistory.id, {
-                offset: 0,
-                search: trimmed,
-            });
+            void loadHistoryDetail(selectedHistory.id, { search: trimmed });
         }, 300);
 
         return () => clearTimeout(timer);
@@ -860,19 +791,9 @@ export default function EmailAttendeesPage() {
     }, [recipientSearchInput, selectedHistory?.id]);
 
     const handleLoadMoreRecipients = () => {
-        if (
-            !selectedHistory ||
-            !selectedHistory.recipientsPage.hasMore ||
-            selectedHistory.recipientsPage.nextOffset === null
-        ) {
-            return;
-        }
-
-        void loadHistoryDetail(selectedHistory.id, {
-            offset: selectedHistory.recipientsPage.nextOffset,
-            search: selectedHistory.recipientsPage.search,
-            append: true,
-        });
+        const page = selectedHistory?.recipientsPage;
+        if (!selectedHistory || !page?.hasMore || page.nextOffset === null) return;
+        void loadHistoryDetail(selectedHistory.id, { offset: page.nextOffset, search: page.search, append: true });
     };
 
     const handleLoadMoreHistory = () => {
@@ -880,35 +801,31 @@ export default function EmailAttendeesPage() {
             return;
         }
 
-        void loadHistory({
-            offset: history.length,
-            append: true,
-        });
+        void loadHistory(history.length);
     };
 
     // Fetch orders for selected event
     useEffect(() => {
+        let cancelled = false;
         const fetchOrders = async () => {
-            if (!organizerId || !selectedEventId) {
-                setOrders([]);
-                return;
-            }
+            setOrders([]);
+            setIsLoadingOrders(!!organizerId && !!selectedEventId);
+            if (!organizerId || !selectedEventId) return;
 
-            setIsLoadingOrders(true);
             try {
                 const response = await api.get<{ orders: OrderResponse[] }>('/api/v1/orders', {
                     params: { organizerId, eventId: selectedEventId },
                 });
-                setOrders(response.orders || []);
+                if (!cancelled) setOrders(response.orders || []);
             } catch (err) {
-                console.error('Failed to fetch orders:', err);
-                setOrders([]);
+                if (!cancelled) console.error('Failed to fetch orders:', err);
             } finally {
-                setIsLoadingOrders(false);
+                if (!cancelled) setIsLoadingOrders(false);
             }
         };
 
         void fetchOrders();
+        return () => { cancelled = true; };
     }, [organizerId, selectedEventId]);
 
     useEffect(() => {
@@ -919,26 +836,23 @@ export default function EmailAttendeesPage() {
         setSelectedHistory(null);
         setIsHistorySheetOpen(false);
         setRecipientSearchInput('');
-        setIsLoadingHistory(false);
-        setIsLoadingMoreHistory(false);
-        setIsLoadingHistoryDetail(false);
-        setIsRefreshingHistoryRecipients(false);
-        setIsLoadingMoreRecipients(false);
+        setHistoryLoading(null);
+        setDetailLoading(null);
         void refreshHistory();
     }, [organizerId]);
 
-    const selectedAudience = useMemo(() => {
-        const filters = [];
-
-        if (audience === 'all') filters.push('All ticket holders');
-        if (audience === 'recent') filters.push('Recent buyers');
-        if (audience === 'refunded') filters.push('Refunded attendees');
-        if (audience === 'individual' && selectedAttendeeIds.size > 0) {
-            filters.push(`${selectedAttendeeIds.size} selected attendee${selectedAttendeeIds.size > 1 ? 's' : ''}`);
-        }
-
-        return filters;
-    }, [audience, selectedAttendeeIds]);
+    const audienceOptions = [
+        { id: 'all', icon: Users, label: 'All Attendees', count: activeOrders.length,
+            description: attendeeCount(activeOrders.length, 'No attendees yet'), summary: 'All ticket holders' },
+        { id: 'individual', icon: Search, label: 'Select Individuals', count: selectedAttendeeIds.size,
+            description: 'Choose specific people', summary: selectedAttendeeIds.size
+                ? `${selectedAttendeeIds.size} selected attendee${selectedAttendeeIds.size > 1 ? 's' : ''}` : '' },
+        { id: 'recent', icon: Calendar, label: 'Recent Buyers', count: activeOrders.length,
+            description: 'Last 48 hours', summary: historyAudienceLabels.recent },
+        { id: 'refunded', icon: RotateCcw, label: 'Refunded Attendees', count: refundedOrders.length,
+            description: attendeeCount(refundedOrders.length, 'No refunded attendees'), summary: historyAudienceLabels.refunded },
+    ] as const;
+    const selectedAudience = audienceOptions.find(option => option.id === audience)!;
 
     const formattedDate = selectedEvent ? formatEventDate(selectedEvent) : null;
     const formattedLocation = selectedEvent ? formatEventLocation(selectedEvent) : null;
@@ -955,83 +869,32 @@ export default function EmailAttendeesPage() {
             order.attendee.email.toLowerCase().includes(query)
         ));
     }, [activeOrders, deferredAttendeeSearchQuery]);
-    const hasAttendees = activeOrders.length > 0;
-    const hasRefundedAttendees = refundedOrders.length > 0;
-    const canProceedFromAudience =
-        (audience === 'all' && hasAttendees) ||
-        (audience === 'recent' && hasAttendees) ||
-        (audience === 'refunded' && hasRefundedAttendees) ||
-        (audience === 'individual' && selectedAttendeeIds.size > 0);
+    const canProceedFromAudience = selectedAudience.count > 0;
     const canProceedFromCompose = subject.trim().length >= 5 && message.trim().length >= 10;
     const canSend = canProceedFromEvent && canProceedFromAudience && canProceedFromCompose;
 
+    const currentIndex = STEPS.findIndex(step => step.id === currentStep);
+    const step = STEPS[currentIndex];
+    const validSteps = !canProceedFromEvent ? 0 : !canProceedFromAudience ? 1 : !canProceedFromCompose ? 2 : 3;
+
     useEffect(() => {
-        setCompletedSteps((prev) => {
-            const next = new Set(prev);
-
-            if (!canProceedFromEvent) {
-                next.delete('event');
-                next.delete('audience');
-                next.delete('compose');
-                next.delete('send');
-                return next;
-            }
-
-            if (!canProceedFromAudience) {
-                next.delete('audience');
-                next.delete('compose');
-                next.delete('send');
-            }
-
-            if (!canProceedFromCompose) {
-                next.delete('compose');
-                next.delete('send');
-            }
-
-            return next;
+        setCompletedSteps(prev => {
+            const valid = STEPS.slice(0, validSteps).filter(step => prev.has(step.id));
+            return valid.length === prev.size ? prev : new Set(valid.map(step => step.id));
         });
-    }, [canProceedFromAudience, canProceedFromCompose, canProceedFromEvent]);
+    }, [validSteps]);
 
     const handleContinue = () => {
-        const stepOrder: Step[] = ['event', 'audience', 'compose', 'send'];
-        const currentIndex = stepOrder.indexOf(currentStep);
-
-        if (currentIndex < stepOrder.length - 1) {
-            setCompletedSteps(prev => new Set([...prev, currentStep]));
-            setCurrentStep(stepOrder[currentIndex + 1]);
-        }
+        const next = STEPS[currentIndex + 1];
+        if (!next) return;
+        setCompletedSteps(prev => new Set([...prev, currentStep]));
+        setCurrentStep(next.id);
     };
 
     const handleBack = () => {
-        const stepOrder: Step[] = ['event', 'audience', 'compose', 'send'];
-        const currentIndex = stepOrder.indexOf(currentStep);
-
-        if (currentIndex > 0) {
-            setCurrentStep(stepOrder[currentIndex - 1]);
-        }
+        const previous = STEPS[currentIndex - 1];
+        if (previous) setCurrentStep(previous.id);
     };
-
-    const handleStepClick = (step: Step) => {
-        setCurrentStep(step);
-    };
-
-    const syncEditorImageSelection = useEffectEvent(() => {
-        const editor = messageEditorRef.current;
-        if (!editor) {
-            return;
-        }
-
-        editor.querySelectorAll<HTMLElement>('[data-email-image-id]').forEach((node) => {
-            const imageElement = node.querySelector('img');
-            if (!imageElement) {
-                return;
-            }
-
-            const isSelected = node.dataset.emailImageId === selectedImageId;
-            imageElement.style.borderColor = isSelected ? 'rgba(13, 148, 136, 0.92)' : 'rgba(15, 23, 42, 0.08)';
-            imageElement.style.boxShadow = isSelected ? '0 0 0 3px rgba(13, 148, 136, 0.18)' : 'none';
-        });
-    });
 
     const rememberEditorSelection = () => {
         const editor = messageEditorRef.current;
@@ -1432,7 +1295,7 @@ export default function EmailAttendeesPage() {
             badges.push({ label: selectedEvent.title || 'Untitled', icon: Calendar });
         }
         if (completedSteps.has('audience')) {
-            badges.push({ label: selectedAudience[0] || 'No audience', icon: Users });
+            badges.push({ label: selectedAudience.summary || 'No audience', icon: Users });
         }
         if (completedSteps.has('compose')) {
             badges.push({ label: subject.substring(0, 30) + (subject.length > 30 ? '...' : ''), icon: Mail });
@@ -1513,7 +1376,7 @@ export default function EmailAttendeesPage() {
                         steps={STEPS}
                         currentStep={currentStep}
                         completedSteps={completedSteps}
-                        onStepClick={handleStepClick}
+                        onStepClick={setCurrentStep}
                     />
                 </motion.div>
 
@@ -1557,22 +1420,14 @@ export default function EmailAttendeesPage() {
                             <div className="border-b border-border/40 px-6 py-5 bg-gradient-to-r from-muted/30 to-transparent">
                                 <div className="flex items-center gap-3">
                                     <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-[oklch(0.78_0.14_165)] to-[oklch(0.72_0.15_185)] text-white flex items-center justify-center">
-                                        {STEPS.find(s => s.id === currentStep)?.icon && (
-                                            (() => {
-                                                const Icon = STEPS.find(s => s.id === currentStep)!.icon;
-                                                return <Icon className="h-5 w-5" />;
-                                            })()
-                                        )}
+                                        <step.icon className="h-5 w-5" />
                                     </div>
                                     <div>
                                         <h2 className="font-display text-xl font-semibold">
-                                            {STEPS.find(s => s.id === currentStep)?.label}
+                                            {step.label}
                                         </h2>
                                         <p className="text-sm text-muted-foreground">
-                                            {currentStep === 'event' && 'Choose which event you\'re messaging about'}
-                                            {currentStep === 'audience' && 'Select who should receive this email'}
-                                            {currentStep === 'compose' && 'Write your email subject and message'}
-                                            {currentStep === 'send' && 'Review your email and send it'}
+                                            {step.description}
                                         </p>
                                     </div>
                                 </div>
@@ -1697,152 +1552,47 @@ export default function EmailAttendeesPage() {
                                 {currentStep === 'audience' && (
                                     <div className="space-y-4">
                                         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                                            {/* All Attendees */}
-                                            <button
-                                                onClick={() => setAudience('all')}
-                                                className={cn(
-                                                    'group relative rounded-xl border-2 p-5 text-left transition-all hover:shadow-md',
-                                                    audience === 'all'
-                                                        ? 'border-[oklch(0.72_0.15_185)] bg-gradient-to-br from-[oklch(0.78_0.14_165)]/5 to-[oklch(0.72_0.15_185)]/10'
-                                                        : 'border-border/60 hover:border-border'
-                                                )}
-                                            >
-                                                <div className="flex flex-col gap-2">
-                                                    <div className={cn(
-                                                        'h-10 w-10 rounded-lg flex items-center justify-center transition-colors',
-                                                        audience === 'all'
-                                                            ? 'bg-gradient-to-br from-[oklch(0.78_0.14_165)] to-[oklch(0.72_0.15_185)] text-white'
-                                                            : 'bg-muted text-muted-foreground'
-                                                    )}>
-                                                        <Users className="h-5 w-5" />
-                                                    </div>
-                                                    <div>
-                                                        <p className="font-semibold">All Attendees</p>
-                                                        <p className="text-xs text-muted-foreground">
-                                                            {activeOrders.length > 0 ? `${activeOrders.length} attendee${activeOrders.length !== 1 ? 's' : ''}` : 'No attendees yet'}
-                                                        </p>
-                                                    </div>
-                                                </div>
-                                                {audience === 'all' && activeOrders.length > 0 && (
-                                                    <Badge className="absolute top-3 right-3 bg-[oklch(0.72_0.15_185)]">
-                                                        {activeOrders.length}
-                                                    </Badge>
-                                                )}
-                                                {audience === 'all' && activeOrders.length === 0 && (
-                                                    <div className="absolute top-3 right-3">
-                                                        <Check className="h-5 w-5 text-[oklch(0.72_0.15_185)]" />
-                                                    </div>
-                                                )}
-                                            </button>
-
-                                            {/* Individual Selection */}
-                                            <button
-                                                onClick={() => setAudience('individual')}
-                                                className={cn(
-                                                    'group relative rounded-xl border-2 p-5 text-left transition-all hover:shadow-md',
-                                                    audience === 'individual'
-                                                        ? 'border-[oklch(0.72_0.15_185)] bg-gradient-to-br from-[oklch(0.78_0.14_165)]/5 to-[oklch(0.72_0.15_185)]/10'
-                                                        : 'border-border/60 hover:border-border'
-                                                )}
-                                            >
-                                                <div className="flex flex-col gap-2">
-                                                    <div className={cn(
-                                                        'h-10 w-10 rounded-lg flex items-center justify-center transition-colors',
-                                                        audience === 'individual'
-                                                            ? 'bg-gradient-to-br from-[oklch(0.78_0.14_165)] to-[oklch(0.72_0.15_185)] text-white'
-                                                            : 'bg-muted text-muted-foreground'
-                                                    )}>
-                                                        <Search className="h-5 w-5" />
-                                                    </div>
-                                                    <div>
-                                                        <p className="font-semibold">Select Individuals</p>
-                                                        <p className="text-xs text-muted-foreground">
-                                                            Choose specific people
-                                                        </p>
-                                                    </div>
-                                                </div>
-                                                {audience === 'individual' && selectedAttendeeIds.size > 0 && (
-                                                    <Badge className="absolute top-3 right-3 bg-[oklch(0.72_0.15_185)]">
-                                                        {selectedAttendeeIds.size}
-                                                    </Badge>
-                                                )}
-                                            </button>
-
-                                            {/* Recent Buyers */}
-                                            <button
-                                                onClick={() => setAudience('recent')}
-                                                className={cn(
-                                                    'group relative rounded-xl border-2 p-5 text-left transition-all hover:shadow-md',
-                                                    audience === 'recent'
-                                                        ? 'border-[oklch(0.72_0.15_185)] bg-gradient-to-br from-[oklch(0.78_0.14_165)]/5 to-[oklch(0.72_0.15_185)]/10'
-                                                        : 'border-border/60 hover:border-border'
-                                                )}
-                                            >
-                                                <div className="flex flex-col gap-2">
-                                                    <div className={cn(
-                                                        'h-10 w-10 rounded-lg flex items-center justify-center transition-colors',
-                                                        audience === 'recent'
-                                                            ? 'bg-gradient-to-br from-[oklch(0.78_0.14_165)] to-[oklch(0.72_0.15_185)] text-white'
-                                                            : 'bg-muted text-muted-foreground'
-                                                    )}>
-                                                        <Calendar className="h-5 w-5" />
-                                                    </div>
-                                                    <div>
-                                                        <p className="font-semibold">Recent Buyers</p>
-                                                        <p className="text-xs text-muted-foreground">
-                                                            Last 48 hours
-                                                        </p>
-                                                    </div>
-                                                </div>
-                                                {audience === 'recent' && activeOrders.length > 0 && (
-                                                    <Badge className="absolute top-3 right-3 bg-[oklch(0.72_0.15_185)]">
-                                                        {activeOrders.length}
-                                                    </Badge>
-                                                )}
-                                                {audience === 'recent' && activeOrders.length === 0 && (
-                                                    <div className="absolute top-3 right-3">
-                                                        <Check className="h-5 w-5 text-[oklch(0.72_0.15_185)]" />
-                                                    </div>
-                                                )}
-                                            </button>
-
-                                            {/* Refunded Attendees */}
-                                            <button
-                                                onClick={() => setAudience('refunded')}
-                                                className={cn(
-                                                    'group relative rounded-xl border-2 p-5 text-left transition-all hover:shadow-md',
-                                                    audience === 'refunded'
-                                                        ? 'border-rose-300 bg-rose-50/60'
-                                                        : 'border-border/60 hover:border-border'
-                                                )}
-                                            >
-                                                <div className="flex flex-col gap-2">
-                                                    <div className={cn(
-                                                        'h-10 w-10 rounded-lg flex items-center justify-center transition-colors',
-                                                        audience === 'refunded'
-                                                            ? 'bg-rose-500 text-white'
-                                                            : 'bg-muted text-muted-foreground'
-                                                    )}>
-                                                        <RotateCcw className="h-5 w-5" />
-                                                    </div>
-                                                    <div>
-                                                        <p className="font-semibold">Refunded Attendees</p>
-                                                        <p className="text-xs text-muted-foreground">
-                                                            {refundedOrders.length > 0 ? `${refundedOrders.length} attendee${refundedOrders.length !== 1 ? 's' : ''}` : 'No refunded attendees'}
-                                                        </p>
-                                                    </div>
-                                                </div>
-                                                {audience === 'refunded' && refundedOrders.length > 0 && (
-                                                    <Badge className="absolute top-3 right-3 bg-rose-500">
-                                                        {refundedOrders.length}
-                                                    </Badge>
-                                                )}
-                                                {audience === 'refunded' && refundedOrders.length === 0 && (
-                                                    <div className="absolute top-3 right-3">
-                                                        <Check className="h-5 w-5 text-rose-500" />
-                                                    </div>
-                                                )}
-                                            </button>
+                                            {audienceOptions.map(({ id, icon: Icon, label, count, description }) => {
+                                                const selected = audience === id;
+                                                const refunded = id === 'refunded';
+                                                return (
+                                                    <button
+                                                        key={id}
+                                                        onClick={() => setAudience(id)}
+                                                        className={cn(
+                                                            'group relative rounded-xl border-2 p-5 text-left transition-all hover:shadow-md',
+                                                            !selected ? 'border-border/60 hover:border-border' : refunded
+                                                                ? 'border-rose-300 bg-rose-50/60'
+                                                                : 'border-[oklch(0.72_0.15_185)] bg-gradient-to-br from-[oklch(0.78_0.14_165)]/5 to-[oklch(0.72_0.15_185)]/10'
+                                                        )}
+                                                    >
+                                                        <div className="flex flex-col gap-2">
+                                                            <div className={cn(
+                                                                'h-10 w-10 rounded-lg flex items-center justify-center transition-colors',
+                                                                !selected ? 'bg-muted text-muted-foreground' : refunded
+                                                                    ? 'bg-rose-500 text-white'
+                                                                    : 'bg-gradient-to-br from-[oklch(0.78_0.14_165)] to-[oklch(0.72_0.15_185)] text-white'
+                                                            )}>
+                                                                <Icon className="h-5 w-5" />
+                                                            </div>
+                                                            <div>
+                                                                <p className="font-semibold">{label}</p>
+                                                                <p className="text-xs text-muted-foreground">{description}</p>
+                                                            </div>
+                                                        </div>
+                                                        {selected && count > 0 && (
+                                                            <Badge className={cn('absolute top-3 right-3', refunded ? 'bg-rose-500' : 'bg-[oklch(0.72_0.15_185)]')}>
+                                                                {count}
+                                                            </Badge>
+                                                        )}
+                                                        {selected && count === 0 && id !== 'individual' && (
+                                                            <div className="absolute top-3 right-3">
+                                                                <Check className={cn('h-5 w-5', refunded ? 'text-rose-500' : 'text-[oklch(0.72_0.15_185)]')} />
+                                                            </div>
+                                                        )}
+                                                    </button>
+                                                );
+                                            })}
                                         </div>
 
                                         {/* Empty attendees warning */}
@@ -1981,39 +1731,20 @@ export default function EmailAttendeesPage() {
                                             <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-border/60 bg-muted/10 px-2.5 py-2">
                                                 {/* Text style group */}
                                                 <div className="flex items-center gap-1">
-                                                    <Button
-                                                        type="button"
-                                                        variant="outline"
-                                                        size="sm"
-                                                        className="h-8 w-8 p-0"
-                                                        title="Bold"
-                                                        onMouseDown={handleToolbarMouseDown}
-                                                        onClick={() => runEditorCommand('bold')}
-                                                    >
-                                                        <Bold className="h-3.5 w-3.5" />
-                                                    </Button>
-                                                    <Button
-                                                        type="button"
-                                                        variant="outline"
-                                                        size="sm"
-                                                        className="h-8 w-8 p-0"
-                                                        title="Italic"
-                                                        onMouseDown={handleToolbarMouseDown}
-                                                        onClick={() => runEditorCommand('italic')}
-                                                    >
-                                                        <Italic className="h-3.5 w-3.5" />
-                                                    </Button>
-                                                    <Button
-                                                        type="button"
-                                                        variant="outline"
-                                                        size="sm"
-                                                        className="h-8 w-8 p-0"
-                                                        title="Underline"
-                                                        onMouseDown={handleToolbarMouseDown}
-                                                        onClick={() => runEditorCommand('underline')}
-                                                    >
-                                                        <Underline className="h-3.5 w-3.5" />
-                                                    </Button>
+                                                    {textStyles.map(({ command, label, icon: Icon }) => (
+                                                        <Button
+                                                            key={command}
+                                                            type="button"
+                                                            variant="outline"
+                                                            size="sm"
+                                                            className="h-8 w-8 p-0"
+                                                            title={label}
+                                                            onMouseDown={handleToolbarMouseDown}
+                                                            onClick={() => runEditorCommand(command)}
+                                                        >
+                                                            <Icon className="h-3.5 w-3.5" />
+                                                        </Button>
+                                                    ))}
                                                 </div>
 
                                                 <div className="mx-1 h-5 w-px bg-border/60" />
@@ -2031,17 +1762,9 @@ export default function EmailAttendeesPage() {
                                                             </div>
                                                         </SelectTrigger>
                                                         <SelectContent>
-                                                            <SelectItem value="12">12 px</SelectItem>
-                                                            <SelectItem value="14">14 px</SelectItem>
-                                                            <SelectItem value="16">16 px</SelectItem>
-                                                            <SelectItem value="18">18 px</SelectItem>
-                                                            <SelectItem value="20">20 px</SelectItem>
-                                                            <SelectItem value="24">24 px</SelectItem>
-                                                            <SelectItem value="28">28 px</SelectItem>
-                                                            <SelectItem value="32">32 px</SelectItem>
-                                                            <SelectItem value="36">36 px</SelectItem>
-                                                            <SelectItem value="42">42 px</SelectItem>
-                                                            <SelectItem value="48">48 px</SelectItem>
+                                                            {[12, 14, 16, 18, 20, 24, 28, 32, 36, 42, 48].map(size => (
+                                                                <SelectItem key={size} value={String(size)}>{size} px</SelectItem>
+                                                            ))}
                                                         </SelectContent>
                                                     </Select>
                                                     <Select
@@ -2234,7 +1957,7 @@ export default function EmailAttendeesPage() {
                                                     <span className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">Audience</span>
                                                 </div>
                                                 <p className="font-semibold text-sm break-words">
-                                                    {selectedAudience[0] || 'Not selected'}
+                                                    {selectedAudience.summary || 'Not selected'}
                                                 </p>
                                             </div>
                                             <div className="rounded-xl border border-border/60 bg-white p-4 shadow-sm overflow-hidden relative">
@@ -2379,7 +2102,7 @@ export default function EmailAttendeesPage() {
 
                     {/* Timeline body */}
                     <div className="px-6 py-4">
-                        {isLoadingHistory ? (
+                        {historyLoading === 'initial' ? (
                             <div className="flex items-center justify-center py-12 text-muted-foreground">
                                 <Loader2 className="h-5 w-5 animate-spin" />
                             </div>
@@ -2501,7 +2224,7 @@ export default function EmailAttendeesPage() {
                     </div>
 
                     <div className="px-6 py-5 space-y-6">
-                        {isLoadingHistoryDetail ? (
+                        {detailLoading === 'initial' ? (
                             <div className="flex items-center justify-center py-12 text-muted-foreground">
                                 <Loader2 className="h-5 w-5 animate-spin" />
                             </div>
@@ -2629,9 +2352,9 @@ export default function EmailAttendeesPage() {
                                                 size="sm"
                                                 variant="outline"
                                                 onClick={handleLoadMoreRecipients}
-                                                disabled={isLoadingMoreRecipients || isRefreshingHistoryRecipients}
+                                                disabled={detailLoading !== null}
                                             >
-                                                {isLoadingMoreRecipients ? (
+                                                {detailLoading === 'more' ? (
                                                     <>
                                                         <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                                                         Loading...

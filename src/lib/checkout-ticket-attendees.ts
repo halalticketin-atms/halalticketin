@@ -11,6 +11,7 @@ export interface CheckoutCustomQuestion {
 }
 
 export interface CheckoutTicketAttendeeForm {
+  ticketTypeId?: string;
   name: string;
   email: string;
   gender: 'male' | 'female' | '';
@@ -29,6 +30,7 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export const normalizeCheckoutTicketAttendee = (
   attendee?: Partial<CheckoutTicketAttendeeForm>,
 ): CheckoutTicketAttendeeForm => ({
+  ticketTypeId: attendee?.ticketTypeId,
   name: attendee?.name ?? '',
   email: attendee?.email ?? '',
   gender: attendee?.gender ?? '',
@@ -36,6 +38,28 @@ export const normalizeCheckoutTicketAttendee = (
   customAnswers: attendee?.customAnswers ?? {},
   giftDeliveryMode: attendee?.giftDeliveryMode,
 });
+
+// Keep each type's guests in their original order when a different quantity changes.
+export function matchCheckoutAttendees(
+  previous: CheckoutTicketAttendeeForm[],
+  selection: { id: string }[],
+) {
+  if (previous.length === selection.length &&
+    previous.every((guest, index) => guest.ticketTypeId === selection[index].id)) return previous;
+
+  const groups = new Map<string, CheckoutTicketAttendeeForm[]>();
+  for (const guest of previous) {
+    if (!guest.ticketTypeId) continue;
+    const group = groups.get(guest.ticketTypeId) ?? [];
+    group.push(guest);
+    groups.set(guest.ticketTypeId, group);
+  }
+  return selection.map(({ id }, index) => {
+    // Older session drafts only stored a position.
+    const guest = groups.size ? groups.get(id)?.shift() : previous[index];
+    return { ...(guest ?? normalizeCheckoutTicketAttendee()), ticketTypeId: id };
+  });
+}
 
 export const isGiftCheckoutTicketAttendee = (attendee: CheckoutTicketAttendeeForm) =>
   attendee.giftDeliveryMode === 'email' || attendee.giftDeliveryMode === 'link';
@@ -73,7 +97,12 @@ export const buildTicketAttendeesWithBuyerAsFirst = ({
   );
   const firstAttendee = normalizedAttendees[0];
 
-  if (!firstAttendee) {
+  // Adding a type before the buyer's ticket must not put the buyer on both tickets.
+  const existingBuyer = previousBuyer ?? buyer;
+  if (!firstAttendee || normalizedAttendees.some((guest, index) =>
+    index > 0 && guest.name === existingBuyer.name &&
+    guest.gender === existingBuyer.gender && guest.age === existingBuyer.age
+  )) {
     return normalizedAttendees;
   }
 

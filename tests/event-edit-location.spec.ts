@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
+import { dublinOrganizer, mockDashboardSession } from './support/dashboard';
 
 const organizerId = '550e8400-e29b-41d4-a716-446655440000';
 const eventId = '550e8400-e29b-41d4-a716-446655440001';
@@ -83,40 +84,13 @@ async function mockEditPage(
   const requestOrder: string[] = [];
   let publishCalls = 0;
 
-  await page.addInitScript(() => {
-    window.localStorage.setItem('halal-ticketin-access-token', 'test-access-token');
-    window.localStorage.setItem('halal-ticketin-refresh-token', 'test-refresh-token');
+  await mockDashboardSession(page, {
+    organizerId,
+    membershipId: 'membership-123',
+    user: { id: 'user-123', email: 'organizer.test+mobile@halalticketin.com', name: 'Test Organiser' },
+    organizer: { ...dublinOrganizer, name: 'Test Organiser', replyToEmail: 'organizer.test+mobile@halalticketin.com' },
   });
 
-  await page.route('**/api/v1/auth/me', route => fulfillJson(route, {
-    user: { id: 'user-123', email: 'organizer.test+mobile@halalticketin.com', name: 'Test Organiser' },
-    memberships: [{
-      id: 'membership-123', organizerId, role: 'owner', status: 'active',
-      eventScope: { mode: 'all', eventIds: [] },
-    }],
-    isOrganizer: true,
-  }));
-  await page.route('**/api/v1/organizers', route => fulfillJson(route, { organizers: [{
-    id: organizerId,
-    name: 'Test Organiser',
-    avatarUrl: null,
-    bio: null,
-    website: null,
-    replyToEmail: 'organizer.test+mobile@halalticketin.com',
-    socialLinks: null,
-    city: 'Dublin',
-    country: 'Ireland',
-    defaultTimezone: 'Europe/Dublin',
-    defaultCurrency: 'EUR',
-    metaPixelId: null,
-    feeTier: 'payg',
-    charityNumber: null,
-    isCharityVerified: false,
-    role: 'owner',
-    status: 'active',
-    membershipId: 'membership-123',
-    eventScope: { mode: 'all', eventIds: [] },
-  }] }));
   await page.route('**/api/v1/exchange-rates**', route => fulfillJson(route, { base: 'GBP', rates: { GBP: 1, EUR: 1.18 } }));
   await page.route(`**/api/v1/events/${eventId}/promo-codes`, route => fulfillJson(route, { promoCodes: [] }));
   await page.route(`**/api/v1/events/${eventId}/tickets`, route => {

@@ -101,3 +101,29 @@ Use this ledger for recurring frontend bugs where the root cause, failed approac
 - Root cause: Vercel returned HTTP 402 for organiser logo transforms at both 48px and 96px while the original returned HTTP 200. A cached transform can still work, masking the problem on some pages or devices.
 - Working pattern: Serve original assets by default through the shared Next.js image configuration. Keep Next.js image layout and lazy loading.
 - Verification: Check image requests in production and confirm that the browser decodes the original artwork on public pages and in the signed-in organiser dashboard.
+
+## Reopening a report filter during its closing animation
+
+On 29 December 2026, switching quickly from Events to a question and back could close Events immediately. The outgoing menu still handled outside clicks. Its own trigger had already reopened it. Let the trigger handle that tap once and keep focus in the newly opened menu. Check the sequence with Escape between selections and verify that a single tap still focuses search.
+
+## Rejected promo codes after a quantity change
+
+On 29 December 2026, clearing the previous basket’s quote after a rejection could trigger another request and briefly hide the error. Only the current basket’s unexpired quote should control the request. Change the quantity with an applied code, reject the quote and check that one request leaves checkout blocked with a clear message.
+
+A network interruption or server failure needs a separate recovery path. Retry once, cancel that retry when the basket changes and let the buyer retry again without changing their tickets.
+
+## Check-in lists stopping after 50 tickets
+
+On 29 December 2026, a browser without `URLSearchParams.size` dropped every query parameter. The server returned its default 50 tickets and the client expected 100, so it stopped loading. Check the encoded query string itself and test pagination with `size` unavailable.
+
+## Switching events while the attendee list loads
+
+On 29 December 2026, a slow order response could replace the new event’s attendees with the previous event’s list. Clear the list on selection and ignore both results and loading updates from the previous request. Verify by delaying the first event’s response until after the second one finishes.
+
+## Removing the last promo code
+
+On 29 December 2026, the editor skipped promo changes when the list became empty. Keep the ID and original update time of each explicit removal in the recovery draft. A missing row can mean a failed load or a code added in another tab. Verify a failed removal and retry, a rename in another tab and a replacement at the active code limit.
+
+## Mixed ticket orders
+
+On 29 December 2026, changing quantities could move a guest to another ticket type. Wait for the basket to load before matching saved guests by type. Test a return from payment with the ticket types in a different order. Adding a ticket before the buyer’s own ticket must leave the new guest blank.

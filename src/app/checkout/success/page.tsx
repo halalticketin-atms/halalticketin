@@ -39,7 +39,7 @@ import {
 } from '@/lib/embed-purchase-handoff';
 import { canUseEmbedReceiptIdentity, getReceiptConsentRefusals } from '@/lib/embed-receipt-identity';
 import { QRCodeCanvas } from 'qrcode.react';
-import { getBackendErrorMessage } from '@/lib/api-errors';
+import { getBackendErrorMessage, getRetryAfterSeconds } from '@/lib/api-errors';
 import { cn } from '@/lib/utils';
 import { captureCheckoutProof, type CheckoutProof } from '@/lib/checkout-proof';
 
@@ -87,6 +87,36 @@ interface OrderStatus {
     tickets?: TicketInfo[];
 }
 
+const StepIndicator = ({ currentStep }: { currentStep: number }) => {
+    const steps = ['Information', 'Payment', 'Complete'];
+    return (
+        <div className="flex items-center justify-between mb-6">
+            {steps.map((label, idx) => {
+                const stepNum = idx + 1;
+                const isActive = stepNum === currentStep;
+                const isCompleted = stepNum < currentStep;
+
+                return (
+                    <div key={label} className="flex flex-col items-center gap-2 relative z-10 flex-1">
+                        <div className={cn(
+                            "w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold transition-all duration-300 border-2",
+                            (isActive || isCompleted)
+                                ? "bg-primary border-primary text-primary-foreground"
+                                : "bg-transparent border-muted-foreground/30 text-muted-foreground"
+                        )}>
+                            {isCompleted ? <Check className="w-4 h-4" /> : stepNum}
+                        </div>
+                        <span className={cn(
+                            "text-xs font-medium transition-colors duration-300",
+                            (isActive || isCompleted) ? "text-primary" : "text-muted-foreground"
+                        )}>{label}</span>
+                    </div>
+                );
+            })}
+        </div>
+    );
+};
+
 function CheckoutSuccessContent() {
     const searchParams = useSearchParams();
     const orderId = searchParams.get('order_id');
@@ -132,11 +162,13 @@ function CheckoutSuccessContent() {
     const [statusResult, setStatusResult] = useState<{
         order: OrderStatus; proof?: string; tracker: MarketingTracker; refresh: number;
     } | null>(null);
-    const orderStatus = statusResult?.order.orderId === orderId ? statusResult.order : null;
+    const orderStatus = statusResult?.order.orderId === orderId && statusResult.proof === proof
+        ? statusResult.order : null;
     const [refresh, setRefresh] = useState(0);
     const refreshGeneration = useRef(0);
-    const [loading, setLoading] = useState(true);
-    const [error, setError] = useState<string | null>(null);
+    const [loading, setLoading] = useState<boolean | 'retrying'>(true);
+    const [statusError, setError] = useState<string | null>(null);
+    const error = orderStatus ? null : statusError;
     const [emailFallback, setEmailFallback] = useState(false);
     const auth = useOptionalAuth();
     const { analyticsAllowed, marketingAllowed, consentReady, hasResponded, isOptionalTrackingRestricted } = useCookieConsent();
@@ -205,8 +237,20 @@ function CheckoutSuccessContent() {
     useEffect(() => {
         if (orderId && !currentVisit) return;
         const controller = new AbortController();
-        let timer: ReturnType<typeof setTimeout>;
+        let timer: ReturnType<typeof setTimeout> | undefined;
         let polls = 0;
+        let retriedRateLimit = false;
+        const handleFailure = (message: string, status = 0) => {
+            if (controller.signal.aborted) return;
+            // Keep a verified ticket visible through a connection failure, never an access denial.
+            const temporary = status === 0 || status === 429 || status >= 500;
+            setStatusResult(previous => temporary && proof && previous?.proof === proof &&
+                previous.order.orderId === orderId && previous.order.status === 'completed' && !previous.order.isPending
+                ? previous : null);
+            setLoading(false);
+            setEmailFallback(status === 403);
+            setError(message);
+        };
         const fetchOrderStatus = async () => {
             if (!orderId) {
                 setLoading(false);
@@ -224,26 +268,30 @@ function CheckoutSuccessContent() {
                 if (response.ok) {
                     const data: OrderStatus = await response.json();
                     if (controller.signal.aborted) return;
+                    setLoading(false);
                     setStatusResult({ order: data, proof, tracker: marketingTracker, refresh });
                     setError(null);
                     setEmailFallback(false);
-                    if ((data.isPending ?? data.status === 'pending') && polls++ < 10) {
-                        timer = setTimeout(fetchOrderStatus, 2000);
+                    if ((data.isPending ?? data.status === 'pending') && polls < 10) {
+                        // The status route allows ten requests per minute, including the first load.
+                        const delay = polls < 5 ? 2000 : (polls - 4) * 4000;
+                        polls++;
+                        timer = setTimeout(fetchOrderStatus, delay);
                     }
                 } else {
                     const errorData = await response.json().catch(() => null);
                     if (controller.signal.aborted) return;
-                    setStatusResult(null);
-                    setEmailFallback(response.status === 403);
-                    setError(getBackendErrorMessage(errorData, 'Failed to load order details'));
+                    if (response.status === 429 && !retriedRateLimit) {
+                        retriedRateLimit = true;
+                        setLoading(previous => previous && 'retrying');
+                        const seconds = getRetryAfterSeconds(response, errorData) ?? 60;
+                        timer = setTimeout(fetchOrderStatus, seconds * 1000);
+                        return;
+                    }
+                    handleFailure(getBackendErrorMessage(errorData, 'Failed to load order details'), response.status);
                 }
             } catch {
-                if (controller.signal.aborted) return;
-                setStatusResult(null);
-                setEmailFallback(false);
-                setError('Failed to load order details');
-            } finally {
-                if (!controller.signal.aborted) setLoading(false);
+                handleFailure('Failed to load order details');
             }
         };
         void fetchOrderStatus();
@@ -399,43 +447,16 @@ function CheckoutSuccessContent() {
         }
     };
 
-    // Step indicator component
-    const StepIndicator = ({ currentStep }: { currentStep: number }) => {
-        const steps = ['Information', 'Payment', 'Complete'];
-        return (
-            <div className="flex items-center justify-between mb-6">
-                {steps.map((label, idx) => {
-                    const stepNum = idx + 1;
-                    const isActive = stepNum === currentStep;
-                    const isCompleted = stepNum < currentStep;
-
-                    return (
-                        <div key={label} className="flex flex-col items-center gap-2 relative z-10 flex-1">
-                            <div className={cn(
-                                "w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold transition-all duration-300 border-2",
-                                (isActive || isCompleted)
-                                    ? "bg-primary border-primary text-primary-foreground"
-                                    : "bg-transparent border-muted-foreground/30 text-muted-foreground"
-                            )}>
-                                {isCompleted ? <Check className="w-4 h-4" /> : stepNum}
-                            </div>
-                            <span className={cn(
-                                "text-xs font-medium transition-colors duration-300",
-                                (isActive || isCompleted) ? "text-primary" : "text-muted-foreground"
-                            )}>{label}</span>
-                        </div>
-                    );
-                })}
-            </div>
-        );
-    };
-
     if (loading) {
         return (
             <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 to-slate-100">
                 <div className="text-center">
                     <Loader2 className="w-12 h-12 animate-spin text-primary mx-auto mb-4" />
-                    <p className="text-muted-foreground">Processing your order...</p>
+                    <p role="status" className="text-muted-foreground">
+                        {loading === 'retrying'
+                            ? 'We’re still checking your order. We’ll retry automatically. You can also check your email for confirmation.'
+                            : 'Processing your order...'}
+                    </p>
                     {handoff && <ManageCookiesButton source="checkout" />}
                 </div>
             </div>

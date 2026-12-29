@@ -127,7 +127,7 @@ const parseStoredSnapshot = (raw: string | null, eventId: string) => {
         if (typeof parsed.currentStep !== 'number' || typeof parsed.currentSubStep !== 'string') {
             return null;
         }
-        if (!isRecord(parsed.draft)) {
+        if (!isRecord(parsed.draft) || parsed.draft.eventId !== eventId) {
             return null;
         }
 

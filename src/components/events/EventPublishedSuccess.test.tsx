@@ -9,7 +9,7 @@ vi.mock('next/link', () => ({
     React.createElement('a', { href }, children),
 }));
 
-vi.mock('framer-motion', () => ({
+vi.mock('motion/react', () => ({
   motion: new Proxy(
     {},
     {

@@ -55,16 +55,15 @@ function CheckInFallback() {
 }
 
 export default function CheckInPage() {
-  useOrganizerFromParams();
+  const organizerId = useOrganizerFromParams();
   return (
     <Suspense fallback={<CheckInFallback />}>
-      <CheckInContent />
+      <CheckInContent organizerId={organizerId} />
     </Suspense>
   );
 }
 
-function CheckInContent() {
-  const organizerId = useOrganizerFromParams();
+function CheckInContent({ organizerId }: { organizerId: string | null }) {
   const isMobile = useIsMobile();
   const router = useRouter();
   const pathname = usePathname();
@@ -136,26 +135,29 @@ function CheckInContent() {
     error,
   } = useCheckInTickets(selectedEvent || null);
 
+  const handleCheckIn = useCallback(async (ticketId: string) => {
+    if (!selectedEvent) {
+      setScanResult({ status: 'invalid', message: 'Select an event before checking in attendees.' });
+      return;
+    }
+    setScanResult(await checkIn(ticketId));
+  }, [selectedEvent, checkIn]);
+
   const deferredSearchQuery = useDeferredValue(searchQuery);
   const [visibleAttendeeLimit, setVisibleAttendeeLimit] = useState(50);
 
   const filteredTickets = useMemo(() => {
     const normalizedSearch = deferredSearchQuery.trim().toLowerCase();
     return tickets.filter((ticket) => {
-      if (!isCheckInEligibleStatus(ticket.status)) {
+      if (!isCheckInEligibleStatus(ticket.status) ||
+        (statusFilter !== 'all' && ticket.checkInStatus !== statusFilter)) {
         return false;
       }
 
-      const matchesSearch =
-        !normalizedSearch ||
+      return !normalizedSearch ||
         ticket.attendeeName.toLowerCase().includes(normalizedSearch) ||
         ticket.attendeeEmail.toLowerCase().includes(normalizedSearch) ||
         ticket.orderNumber.toLowerCase().includes(normalizedSearch);
-      const matchesStatus =
-        statusFilter === 'all' ||
-        (statusFilter === 'checked_in' && ticket.checkInStatus === 'checked_in') ||
-        (statusFilter === 'not_checked_in' && ticket.checkInStatus === 'not_checked_in');
-      return matchesSearch && matchesStatus;
     });
   }, [tickets, deferredSearchQuery, statusFilter]);
 
@@ -298,25 +300,6 @@ function CheckInContent() {
     );
   }
 
-  const handleCheckIn = async (ticketId: string) => {
-    if (!selectedEvent) {
-      setScanResult({
-        status: 'invalid',
-        message: 'Select an event before checking in attendees.',
-      });
-      return;
-    }
-
-    const result = await checkIn(ticketId);
-    if (result) {
-      setScanResult(result);
-    }
-  };
-
-  const handleUndo = async (ticketId: string) => {
-    await undo(ticketId);
-  };
-
   const extractTicketCode = (raw: string) => {
     const trimmed = raw.trim();
     if (!trimmed) return '';
@@ -443,7 +426,6 @@ function CheckInContent() {
             stats={stats}
             showModeToggle={false}
             error={error}
-            subtitle="Monitor attendees and manage check-ins"
             isEventLoading={eventsLoading}
           />
 
@@ -511,7 +493,7 @@ function CheckInContent() {
                   ticket={ticket}
                   isUpdating={updatingTicketId === ticket.id}
                   onCheckIn={handleCheckIn}
-                  onUndo={handleUndo}
+                  onUndo={undo}
                 />
               ))
             )}
@@ -532,7 +514,6 @@ function CheckInContent() {
             onEventChange={(value) => updateQuery('event', value)}
             stats={stats}
             showModeToggle={false}
-            subtitle="Scan tickets and manage attendee check-ins"
             isEventLoading={eventsLoading}
           />
 
@@ -716,7 +697,7 @@ function CheckInContent() {
                       ticket={ticket}
                       isUpdating={updatingTicketId === ticket.id}
                       onCheckIn={handleCheckIn}
-                      onUndo={handleUndo}
+                      onUndo={undo}
                     />
                   ))}
                   {isMobile && filteredTickets.length > visibleAttendeeLimit && (

@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
     seed: null as unknown,
     user: { id: 'user-a' } as { id: string } | null,
     get: vi.fn(),
+    post: vi.fn(),
     slot: 0,
     values: new Map<number, unknown>(),
     writes: [] as unknown[],
@@ -51,7 +52,7 @@ vi.mock('@/hooks/useOrganizerFromParams', () => ({ useOrganizerFromParams: () =>
 vi.mock('@/context/organizer-context', () => ({ useOrganizers: () => ({ organizers: [] }) }));
 vi.mock('@/context/auth-context', () => ({ useAuth: () => ({ user: state.user }) }));
 vi.mock('@/context/dashboard-session-seed', () => ({ useDashboardSessionSeed: () => state.seed }));
-vi.mock('@/lib/api', () => ({ default: { get: state.get }, getAuthSessionRevision: () => state.revision, getAuthIdentityRevision: () => state.identityRevision, subscribeAuthSession: () => () => {}, getAuthToken: () => null }));
+vi.mock('@/lib/api', () => ({ default: { get: state.get, post: state.post }, getAuthSessionRevision: () => state.revision, getAuthIdentityRevision: () => state.identityRevision, subscribeAuthSession: () => () => {}, getAuthToken: () => null }));
 
 vi.mock('@/lib/events-api', () => ({ listOrganizerEvents: (id: string) => state.get(`/api/v1/organizers/${id}/events`) }));
 vi.mock('@/components/orders/OrderCard', async original => {
@@ -64,7 +65,11 @@ vi.mock('@/components/orders/OrderCard', async original => {
 vi.mock('@/components/ui/button', async original => {
     const ui = await original<typeof import('@/components/ui/button')>();
     return { ...ui, Button: (props: React.ComponentProps<typeof ui.Button>) => {
-        if (props.onClick) state.buttons.set(props.onClick.name, () => props.onClick!({} as React.MouseEvent<HTMLButtonElement>));
+        if (props.onClick) {
+            const click = () => props.onClick!({} as React.MouseEvent<HTMLButtonElement>);
+            state.buttons.set(props.onClick.name, click);
+            if (typeof props.children === 'string') state.buttons.set(props.children, click);
+        }
         return React.createElement(ui.Button, props);
     } };
 });
@@ -99,6 +104,10 @@ const seed: OrdersPageSeed = {
     nonce: 'fixture-nonce', userId: 'user-a', organizerId: 'org-1', queryKey: '',
     orders: [order], ticketBreakdown: { events: [], currency: 'GBP' }, organizerEvents: [],
 };
+const waitlist = {
+    entries: [{ id: 'entry-a', status: 'waiting', email: order.attendee.email, createdAt: order.createdAt }],
+    counts: { waiting: 2 }, total: 2,
+};
 function render(initialData: OrdersPageSeed | null = null) {
     state.slot = 0;
     state.effects = [];
@@ -128,6 +137,7 @@ beforeEach(() => {
     state.viewDetails = null;
     state.changeSearch = null;
     state.nativeSearchValue = undefined;
+    state.post.mockReset();
     state.get.mockReset().mockImplementation(async (path: string) => path.includes('ticket-breakdown')
         ? { events: [], currency: 'GBP' } : path.includes('/organizers/') ? { events: [] } : { orders: [] });
 });
@@ -397,6 +407,58 @@ describe('Orders SSR adoption and private reads', () => {
         expect(blob).not.toHaveBeenCalled();
         expect(createElement).not.toHaveBeenCalled();
         expect(state.writes).toHaveLength(writes);
+    });
+
+    it.each(['attendees', 'waitlist'])('keeps %s pagination available after a filter change overtakes Load more', async tab => {
+        state.query = `tab=${tab}&eventId=event-a`;
+        const page = tab === 'attendees'
+            ? { attendees: [{ ticketId: 'ticket-a', orderNumber: order.orderNumber, event: order.event,
+                ticketHolder: order.attendee, buyer: order.attendee, registrationAnswers: [] }], total: 2 }
+            : waitlist;
+        let release!: () => void;
+        const pending = new Promise(resolve => { release = () => resolve(page); });
+        state.get.mockImplementation((path: string, options) => path.endsWith(`/${tab}`)
+            ? options.params.offset === '0' ? page : pending
+            : { orders: [], events: [] });
+        const location = { search: '' };
+        vi.stubGlobal('window', { location, addEventListener: (event: string, listener: () => void) => state.listeners.set(event, listener) });
+        render();
+        state.effects.find(effect => effect.toString().includes('restoreUrlState'))!();
+        runReadEffects();
+        await settle();
+        render();
+        state.buttons.get('Load more (1 of 2)')!();
+        location.search = `?${state.query}&status=completed&waitlistStatus=waiting`;
+        state.listeners.get('popstate')!();
+        render();
+        runReadEffects();
+        await settle();
+        release();
+        await settle();
+        expect(render()).toMatch(/<button(?![^>]* disabled="")[^>]*>Load more \(1 of 2\)/);
+    });
+
+    it('keeps a blocked notification disabled when the waitlist refreshes during confirmation', async () => {
+        state.query = 'tab=waitlist&eventId=event-a';
+        vi.stubGlobal('window', { addEventListener: vi.fn(), history: { replaceState: vi.fn() } });
+        vi.stubGlobal('document', { addEventListener: vi.fn() });
+        state.get.mockImplementation((path: string) => path.endsWith('/waitlist') ? waitlist : { orders: [], events: [] });
+        state.post.mockResolvedValue({ blocker: 'Add a reply-to email first.' });
+        render();
+        runReadEffects();
+        await settle();
+        render();
+        state.buttons.get('Notify')!();
+        await settle();
+        expect(render()).toContain('Add a reply-to email first.');
+        runReadEffects();
+        await settle();
+        render();
+        state.effects.forEach(effect => effect());
+        expect(render()).toMatch(/<button[^>]* disabled=""[^>]*>Notify<\/button>/);
+        state.buttons.get('Notify')!();
+        expect(state.post).toHaveBeenCalledTimes(1);
+        expect(state.post).toHaveBeenCalledWith('/api/v1/orders/waitlist/notify-preview', expect.objectContaining({ entryIds: ['entry-a'] }));
     });
 
     it.each(['attendees', 'waitlist'])('ignores stale initial %s reads, including error and loading updates', async tab => {

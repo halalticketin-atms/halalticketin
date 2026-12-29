@@ -1,8 +1,9 @@
 'use client';
 
-import { getSafeTimeZone } from '@/lib/timezone';
+import { useVisibleReportRefresh } from '@/hooks/useVisibleReportRefresh';
+import { formatEventDateTime } from '@/lib/timezone';
 
-import { useCallback, useState, useEffect } from 'react';
+import { useMemo, useState, useEffect } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
@@ -41,7 +42,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { SUPPORTED_CURRENCIES } from '@/lib/fees'; // Added import
+import { formatCurrency } from '@/lib/fees';
 import api from '@/lib/api';
 import { archiveEvent, unarchiveEvent } from '@/lib/events-api';
 import { useOrganizerFromParams } from '@/hooks/useOrganizerFromParams';
@@ -50,21 +51,14 @@ import { DeleteEventDialog } from '@/components/dashboard/DeleteEventDialog';
 import { CancelEventDialog } from '@/components/dashboard/CancelEventDialog';
 import { useOrganizers } from '@/context/organizer-context';
 
-const REPORT_REFRESH_INTERVAL_MS = 30_000;
-
-function useVisibleReportRefresh(refresh: () => void) {
-  useEffect(() => {
-    const refreshIfVisible = () => {
-      if (document.visibilityState === 'visible') refresh();
-    };
-    const intervalId = window.setInterval(refreshIfVisible, REPORT_REFRESH_INTERVAL_MS);
-    document.addEventListener('visibilitychange', refreshIfVisible);
-    return () => {
-      window.clearInterval(intervalId);
-      document.removeEventListener('visibilitychange', refreshIfVisible);
-    };
-  }, [refresh]);
-}
+const tabs = [
+  ['all', 'All'],
+  ['active', 'Active'],
+  ['past', 'Past'],
+  ['cancelled', 'Cancelled'],
+  ['draft', 'Drafts'],
+] as const;
+type EventTab = (typeof tabs)[number][0];
 
 const statusBadgeStyles = {
   active: 'bg-emerald-500/90 text-white',
@@ -91,32 +85,6 @@ const getEventStatusBadge = (event: DashboardEvent) => {
 };
 
 /**
- * Format event datetime for display.
- */
-function formatEventDateTime(event: DashboardEvent): { date: string; time: string } {
-  if (!event.startDatetime) {
-    return { date: 'Date TBD', time: '' };
-  }
-
-  const start = new Date(event.startDatetime);
-  const timeZone = getSafeTimeZone(event.timezone);
-  const date = start.toLocaleDateString('en-GB', {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-    timeZone,
-  });
-  const time = start.toLocaleTimeString('en-GB', {
-    hour: '2-digit',
-    minute: '2-digit',
-    timeZone,
-  });
-
-  return { date, time };
-}
-
-/**
  * Get location display string.
  */
 function getLocationDisplay(event: DashboardEvent): string {
@@ -130,16 +98,6 @@ function getLocationDisplay(event: DashboardEvent): string {
     return event.city;
   }
   return 'Location TBD';
-}
-
-function formatEventRevenue(amount: number, currency: string): string {
-  try {
-    return new Intl.NumberFormat('en-GB', { style: 'currency', currency }).format(amount);
-  } catch {
-    const symbol =
-      SUPPORTED_CURRENCIES[currency as keyof typeof SUPPORTED_CURRENCIES]?.symbol || currency;
-    return `${symbol}${amount.toFixed(2)}`;
-  }
 }
 
 function EventCard({
@@ -163,7 +121,7 @@ function EventCard({
 }) {
   const router = useRouter();
   const statusBadge = getEventStatusBadge(event);
-  const { date, time } = formatEventDateTime(event);
+  const { date, time } = formatEventDateTime(event, true);
   const location = getLocationDisplay(event);
   const currency = revenueCurrency ?? event.currency;
   const isActivePublished = event.status === 'published' && event.displayStatus === 'active';
@@ -346,7 +304,7 @@ function EventCard({
               <div>
                 <p className="text-xs text-muted-foreground">Net Revenue</p>
                 <p className="font-semibold text-primary">
-                  {formatEventRevenue(revenue, currency)}
+                  {formatCurrency(revenue, currency)}
                 </p>
               </div>
             </div>
@@ -405,9 +363,19 @@ export default function MyEventsPage() {
   const [bulkArchiveError, setBulkArchiveError] = useState<string | null>(null);
   const [isBulkArchiving, setIsBulkArchiving] = useState(false);
 
-  const visibleEvents = showArchived
-    ? events
-    : events.filter((event) => event.status !== 'archived');
+  useVisibleReportRefresh(refreshEvents);
+  const eventGroups = useMemo(() => {
+    const groups: Record<EventTab, DashboardEvent[]> = {
+      all: [], active: [], past: [], cancelled: [], draft: [],
+    };
+    for (const event of events) {
+      if (!showArchived && event.status === 'archived') continue;
+      groups.all.push(event);
+      groups[event.status === 'cancelled' ? 'cancelled' : event.displayStatus].push(event);
+    }
+    return groups;
+  }, [events, showArchived]);
+  const visibleEvents = eventGroups.all;
   const selectedEvents = visibleEvents.filter((event) => selectedEventIds.has(event.id));
   const draftSelected = selectedEvents.filter((event) => event.status === 'draft');
   const activeSelected = selectedEvents.filter(
@@ -420,19 +388,10 @@ export default function MyEventsPage() {
       !(event.status === 'published' && event.displayStatus === 'active')
   );
 
-  const handleDeleteSuccess = () => {
+  const handleEventChange = () => {
     refreshEvents();
     router.refresh();
   };
-
-  const handleCancelSuccess = () => {
-    refreshEvents();
-    router.refresh();
-  };
-
-  useEffect(() => {
-    setSelectedEventIds(new Set());
-  }, [activeTab, showArchived]);
 
   useEffect(() => {
     setSelectedEventIds((prev) => {
@@ -445,30 +404,6 @@ export default function MyEventsPage() {
     });
   }, [visibleEvents]);
 
-  const refreshEventsList = useCallback(() => void refreshEvents(), [refreshEvents]);
-  useVisibleReportRefresh(refreshEventsList);
-
-  const getFilteredEvents = (status: string) => {
-    if (status === 'all') return visibleEvents;
-    if (status === 'draft') return visibleEvents.filter((event) => event.status === 'draft');
-    if (status === 'cancelled')
-      return visibleEvents.filter((event) => event.status === 'cancelled');
-    if (status === 'past') {
-      return visibleEvents.filter(
-        (event) => event.displayStatus === 'past' && event.status !== 'cancelled'
-      );
-    }
-    return visibleEvents.filter((event) => event.displayStatus === 'active');
-  };
-  const counts = {
-    all: visibleEvents.length,
-    active: visibleEvents.filter((event) => event.displayStatus === 'active').length,
-    past: visibleEvents.filter(
-      (event) => event.displayStatus === 'past' && event.status !== 'cancelled'
-    ).length,
-    draft: visibleEvents.filter((event) => event.status === 'draft').length,
-    cancelled: visibleEvents.filter((event) => event.status === 'cancelled').length,
-  };
   const revenueCurrency = organizers.find((org) => org.id === organizerId)?.defaultCurrency;
   const hasSelectedEvents = selectedEventIds.size > 0;
   const hasArchivableSelected = archivableSelected.length > 0;
@@ -519,8 +454,7 @@ export default function MyEventsPage() {
       await Promise.all(draftSelected.map((event) => api.delete(`/api/v1/events/${event.id}`)));
       setBulkDialogOpen(false);
       setSelectedEventIds(new Set());
-      refreshEvents();
-      router.refresh();
+      handleEventChange();
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to delete selected events';
       setBulkDeleteError(message);
@@ -541,8 +475,7 @@ export default function MyEventsPage() {
     try {
       setActionError(null);
       await unarchiveEvent(eventId);
-      refreshEvents();
-      router.refresh();
+      handleEventChange();
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to unarchive event';
       setActionError(message);
@@ -559,8 +492,7 @@ export default function MyEventsPage() {
       await Promise.all(archivableSelected.map((event) => archiveEvent(event.id)));
       setBulkArchiveDialogOpen(false);
       setSelectedEventIds(new Set());
-      refreshEvents();
-      router.refresh();
+      handleEventChange();
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to archive selected events';
       setBulkArchiveError(message);
@@ -624,63 +556,35 @@ export default function MyEventsPage() {
         )}
 
         {/* Tabs */}
-        <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
+        <Tabs value={activeTab} onValueChange={(tab) => {
+          setActiveTab(tab);
+          setSelectedEventIds(new Set());
+        }} className="space-y-6">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             {/* Scrollable container for mobile */}
             <div className="overflow-x-auto scrollbar-hide -mx-4 px-4 sm:mx-0 sm:px-0">
               <TabsList className="bg-muted/50 p-1 w-max sm:w-auto">
-                <TabsTrigger value="all" className="gap-1.5 text-xs sm:text-sm px-2 sm:px-3">
-                  All{' '}
-                  <Badge
-                    variant="secondary"
-                    className="ml-0.5 sm:ml-1 text-[10px] sm:text-xs px-1 sm:px-1.5"
-                  >
-                    {counts.all}
-                  </Badge>
-                </TabsTrigger>
-                <TabsTrigger value="active" className="gap-1.5 text-xs sm:text-sm px-2 sm:px-3">
-                  Active{' '}
-                  <Badge
-                    variant="secondary"
-                    className="ml-0.5 sm:ml-1 text-[10px] sm:text-xs px-1 sm:px-1.5"
-                  >
-                    {counts.active}
-                  </Badge>
-                </TabsTrigger>
-                <TabsTrigger value="past" className="gap-1.5 text-xs sm:text-sm px-2 sm:px-3">
-                  Past{' '}
-                  <Badge
-                    variant="secondary"
-                    className="ml-0.5 sm:ml-1 text-[10px] sm:text-xs px-1 sm:px-1.5"
-                  >
-                    {counts.past}
-                  </Badge>
-                </TabsTrigger>
-                <TabsTrigger value="cancelled" className="gap-1.5 text-xs sm:text-sm px-2 sm:px-3">
-                  Cancelled{' '}
-                  <Badge
-                    variant="secondary"
-                    className="ml-0.5 sm:ml-1 text-[10px] sm:text-xs px-1 sm:px-1.5"
-                  >
-                    {counts.cancelled}
-                  </Badge>
-                </TabsTrigger>
-                <TabsTrigger value="draft" className="gap-1.5 text-xs sm:text-sm px-2 sm:px-3">
-                  Drafts{' '}
-                  <Badge
-                    variant="secondary"
-                    className="ml-0.5 sm:ml-1 text-[10px] sm:text-xs px-1 sm:px-1.5"
-                  >
-                    {counts.draft}
-                  </Badge>
-                </TabsTrigger>
+                {tabs.map(([tab, label]) => (
+                  <TabsTrigger key={tab} value={tab} className="gap-1.5 text-xs sm:text-sm px-2 sm:px-3">
+                    {label}{' '}
+                    <Badge
+                      variant="secondary"
+                      className="ml-0.5 sm:ml-1 text-[10px] sm:text-xs px-1 sm:px-1.5"
+                    >
+                      {eventGroups[tab].length}
+                    </Badge>
+                  </TabsTrigger>
+                ))}
               </TabsList>
             </div>
             <div className="flex items-center gap-2">
               <Switch
                 id="toggle-archived"
                 checked={showArchived}
-                onCheckedChange={(checked) => setShowArchived(checked)}
+                onCheckedChange={(checked) => {
+                  setShowArchived(checked);
+                  setSelectedEventIds(new Set());
+                }}
               />
               <label htmlFor="toggle-archived" className="text-sm text-muted-foreground">
                 Show archived
@@ -688,14 +592,14 @@ export default function MyEventsPage() {
             </div>
           </div>
 
-          {['all', 'active', 'past', 'cancelled', 'draft'].map((tab) => (
+          {tabs.map(([tab]) => (
             <TabsContent key={tab} value={tab}>
               {(() => {
-                const tabEvents = getFilteredEvents(tab);
+                if (tab !== activeTab) return null;
+                const tabEvents = eventGroups[tab];
                 const tabEventIds = tabEvents.map((event) => event.id);
-                const selectedInTab = tabEventIds.filter((id) => selectedEventIds.has(id));
                 const allSelectedInTab =
-                  tabEventIds.length > 0 && selectedInTab.length === tabEventIds.length;
+                  tabEventIds.length > 0 && tabEventIds.every((id) => selectedEventIds.has(id));
 
                 if (tabEvents.length === 0) {
                   return (
@@ -811,7 +715,7 @@ export default function MyEventsPage() {
         eventStatus={deleteDialog.eventStatus}
         open={deleteDialog.open}
         onOpenChange={(open) => setDeleteDialog({ ...deleteDialog, open })}
-        onSuccess={handleDeleteSuccess}
+        onSuccess={handleEventChange}
       />
 
       <CancelEventDialog
@@ -819,7 +723,7 @@ export default function MyEventsPage() {
         eventTitle={cancelDialog.eventTitle}
         open={cancelDialog.open}
         onOpenChange={(open) => setCancelDialog({ ...cancelDialog, open })}
-        onSuccess={handleCancelSuccess}
+        onSuccess={handleEventChange}
       />
 
       {/* Bulk Delete Confirmation Dialog */}

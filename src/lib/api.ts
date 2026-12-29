@@ -8,6 +8,7 @@ const REFRESH_TOKEN_STORAGE_KEY = 'halal-ticketin-refresh-token';
 interface RequestConfig extends RequestInit {
     params?: Record<string, string>;
     anonymous?: boolean;
+    allowGuestWithoutStorage?: boolean;
     skipAuthRefresh?: boolean;
     authOwner?: { token: string; identity: number };
 }
@@ -239,15 +240,23 @@ class ApiClient {
     }
 
     private async request<T>(endpoint: string, config: RequestConfig = {}): Promise<T> {
-        const { params, anonymous, skipAuthRefresh, authOwner, ...fetchConfig } = config;
+        const { params, anonymous, allowGuestWithoutStorage, skipAuthRefresh, authOwner, ...fetchConfig } = config;
 
         let url = `${this.baseUrl}${endpoint}`;
         if (params) {
-            const searchParams = new URLSearchParams(params);
-            url += `?${searchParams.toString()}`;
+            const query = new URLSearchParams(params).toString();
+            if (query) url += `?${query}`;
         }
 
-        const token = anonymous ? null : getAuthToken();
+        let token: string | null;
+        try {
+            token = anonymous ? null : getAuthToken();
+        } catch (error) {
+            if (allowGuestWithoutStorage && !authOwner && error instanceof DOMException && error.name === 'SecurityError') {
+                return this.request<T>(endpoint, { ...config, anonymous: true });
+            }
+            throw error;
+        }
         const requestGeneration = anonymous ? 0 : getAuthSessionRevision();
         const requestIdentity = anonymous ? 0 : getAuthIdentityRevision();
         if (!anonymous && (token !== getAuthToken() || requestIdentity !== getAuthIdentityRevision() || (authOwner && (token !== authOwner.token || requestIdentity !== authOwner.identity)))) {

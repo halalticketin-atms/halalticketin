@@ -42,28 +42,8 @@ function classifyEventStatus(event: EventRecord): DashboardEventStatus {
         return 'past';
     }
 
-    // For published/archived/cancelled events, classify by end date
-    const now = new Date();
-    const end = event.endDatetime ? new Date(event.endDatetime) : null;
-
-    // If no end date, check start date - if in past, it's past; otherwise active
-    if (!end) {
-        const start = event.startDatetime ? new Date(event.startDatetime) : null;
-        if (start && start < now) {
-            // Event started but no end date - consider it past if it started more than 24h ago
-            const oneDayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000);
-            return start < oneDayAgo ? 'past' : 'active';
-        }
-        return 'active';
-    }
-
-    // Event has ended
-    if (end < now) {
-        return 'past';
-    }
-
-    // Event hasn't ended yet (upcoming or happening now)
-    return 'active';
+    const end = getEventEffectiveEnd(event);
+    return end && end < new Date() ? 'past' : 'active';
 }
 
 /**
@@ -134,34 +114,12 @@ export function useOrganizerEvents(organizerId: string | null) {
         fetchEvents();
     }, [fetchEvents]);
 
-    /**
-     * Get events filtered by display status.
-     */
-    const getByStatus = useCallback(
-        (status: DashboardEventStatus) => {
-            return events.filter((event) => event.displayStatus === status);
-        },
-        [events]
-    );
-
-    /**
-     * Get counts for each status.
-     */
-    const counts = {
-        all: events.length,
-        draft: events.filter((e) => e.displayStatus === 'draft').length,
-        active: events.filter((e) => e.displayStatus === 'active').length,
-        past: events.filter((e) => e.displayStatus === 'past').length,
-    };
-
     return {
         events,
         isLoading: isLoading || (organizerId !== null && resolvedOrganizerId !== organizerId),
         error,
         resolvedOrganizerId,
         refresh: fetchEvents,
-        getByStatus,
-        counts,
     };
 }
 

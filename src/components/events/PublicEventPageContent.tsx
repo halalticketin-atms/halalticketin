@@ -80,6 +80,7 @@ import { hasCoordinatePair } from '@/lib/event-location-validation';
 import {
     buildTicketAttendeesWithBuyerAsFirst,
     isValidCheckoutAttendeeAge,
+    matchCheckoutAttendees,
     normalizeCheckoutTicketAttendee,
     serializeCheckoutTicketAttendee,
     validateCheckoutTicketAttendee,
@@ -96,10 +97,11 @@ type EventLike = EventRecord | PublicEventRecord;
 type TicketLike = PublicTicketRecord | TicketRecord;
 type TicketSoldOutReason = 'event_capacity' | 'ticket_capacity' | null;
 
+type QuoteSnapshot = { signature: string; quote: CheckoutQuoteResponse; cachedAt: number };
+
 const QUOTE_CACHE_TTL_MS = 30000;
 const QUOTE_MAX_AGE_MS = 120000;
 const DONATION_QUOTE_DEBOUNCE_MS = 500;
-const QUOTE_AGE_TICK_MS = 10000;
 const INITIATE_CHECKOUT_QUOTE_WAIT_MS = 2000;
 const subscribeToHydration = () => () => {};
 const hydratedSnapshot = () => true;
@@ -676,19 +678,14 @@ function PublicEventPageBody({
     const [isProcessing, setIsProcessing] = useState(false);
     const [checkoutError, setCheckoutError] = useState<string | null>(null);
     const [checkoutStep, setCheckoutStep] = useState(0);
-    const [checkoutQuote, setCheckoutQuote] = useState<CheckoutQuoteResponse | null>(null);
+    const [quoteSnapshot, setQuoteSnapshot] = useState<QuoteSnapshot | null>(null);
     const [isQuoteLoading, setIsQuoteLoading] = useState(false);
-    const [hasQuoteError, setHasQuoteError] = useState(false);
-    const [quoteErrorMessage, setQuoteErrorMessage] = useState<string | null>(null);
+    const [quoteError, setQuoteError] = useState<{ message: string; retryable: boolean } | null>(null);
+    const [quoteRetry, setQuoteRetry] = useState(0);
     const [quoteCooldownUntil, setQuoteCooldownUntil] = useState<number | null>(null);
     const [, setCooldownTick] = useState(0);
-    const [quoteAgeTick, setQuoteAgeTick] = useState(0);
     const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false);
-    const quoteCacheRef = useRef(new Map<string, { quote: CheckoutQuoteResponse; cachedAt: number }>());
-    const lastQuoteSignatureRef = useRef<string | null>(null);
-    const lastQuoteAtRef = useRef<number | null>(null);
-    const quoteRequestIdRef = useRef(0);
-    const promoValidationSignatureRef = useRef<string | null>(null);
+    const quoteCacheRef = useRef(new Map<string, QuoteSnapshot>());
     const donationDebounceRef = useRef<number | null>(null);
     const previousBuyerAsFirstAttendeeRef = useRef<CheckoutBuyerAttendeeCoreDetails | null>(null);
     const [pendingInitiateCheckout, setPendingInitiateCheckout] = useState<{
@@ -808,7 +805,7 @@ function PublicEventPageBody({
 
     // Promo code state
     const [isValidatingPromo, setIsValidatingPromo] = useState(false);
-    const [appliedPromo, setAppliedPromo] = useState<ValidatePromoResult | null>(null);
+    const [appliedPromo, setAppliedPromo] = useState<(ValidatePromoResult & { signature: string | null }) | null>(null);
     const [promoError, setPromoError] = useState<string | null>(null);
     const [unlockedTickets, setUnlockedTickets] = useState<TicketLike[]>([]);
     const [restoredAppliedPromoCode, setRestoredAppliedPromoCode] = useState<string | null>(null);
@@ -1061,13 +1058,6 @@ function PublicEventPageBody({
         }
     };
 
-    // Clear draft (call after successful order)
-    const clearDraft = () => {
-        if (DRAFT_KEY) {
-            sessionStorage.removeItem(DRAFT_KEY);
-        }
-    };
-
     // Helper to get effective price (early bird or regular)
     const getEffectivePrice = useCallback((t: TicketLike) => {
         const now = !hasHydrated && initialRenderTime !== undefined ? initialRenderTime : Date.now();
@@ -1146,14 +1136,8 @@ function PublicEventPageBody({
         , [ticketCartItems]);
 
     const ticketFlowSelections = useMemo(
-        () =>
-            ticketCartItems.flatMap((item) =>
-                Array.from({ length: item.quantity }, () => ({
-                    ticket: item.ticket,
-                    canGift: getCartItemUnitPrice(item) > 0,
-                }))
-            ),
-        [ticketCartItems, getCartItemUnitPrice]
+        () => ticketCartItems.flatMap(({ ticket, quantity }) => Array.from({ length: quantity }, () => ticket)),
+        [ticketCartItems],
     );
 
     const paidTicketCount = useMemo(() =>
@@ -1169,7 +1153,7 @@ function PublicEventPageBody({
     const isDonationQuotePending = donationAmount !== donationQuoteAmount;
 
     const cooldownRemaining = quoteCooldownUntil
-        ? Math.max(0, Math.ceil((quoteCooldownUntil - Date.now()) / 1000))
+        ? Math.max(0, Math.ceil((quoteCooldownUntil - renderTime) / 1000))
         : 0;
     const isRateLimited = cooldownRemaining > 0;
 
@@ -1192,7 +1176,7 @@ function PublicEventPageBody({
         });
     }, [accessCode, event?.id, quoteItems]);
 
-    const quoteSignature = buildQuoteSignature(appliedPromo?.code);
+    const quoteSignature = useMemo(() => buildQuoteSignature(appliedPromo?.code), [appliedPromo?.code, buildQuoteSignature]);
 
     const customQuestionCount = event?.customQuestions?.length ?? 0;
     const minimumAttendeeAge = event?.minimumAttendeeAge ?? 0;
@@ -1330,32 +1314,13 @@ function PublicEventPageBody({
         setPromoError(null);
     };
 
-    // Sync ticketAttendees array with total ticket count
     useEffect(() => {
-        if (!requiresPerTicket || totalTickets === 0) {
-            startTransition(() => setTicketAttendees([]));
-            return;
-        }
-
+        // The initial empty basket must not clear the guests restored from session storage.
+        if (!event || restoredDraftEventId !== event.id) return;
         startTransition(() => {
-            setTicketAttendees((prev) => {
-                if (prev.length === totalTickets) return prev;
-
-                const newAttendees: TicketAttendee[] = [];
-                for (let i = 0; i < totalTickets; i++) {
-                    const normalized = prev[i]
-                        ? normalizeCheckoutTicketAttendee(prev[i])
-                        : normalizeCheckoutTicketAttendee();
-                    newAttendees.push({
-                        ...normalized,
-                        giftDeliveryMode: undefined,
-                        email: '',
-                    });
-                }
-                return newAttendees;
-            });
+            setTicketAttendees(prev => matchCheckoutAttendees(prev, requiresPerTicket ? ticketFlowSelections : []));
         });
-    }, [requiresPerTicket, ticketFlowSelections, totalTickets]);
+    }, [event, restoredDraftEventId, requiresPerTicket, ticketFlowSelections]);
 
     const handleApplyPromo = async () => {
         if (!event || !promoCode.trim()) return;
@@ -1392,8 +1357,7 @@ function PublicEventPageBody({
         );
 
         if (result.valid) {
-            setAppliedPromo(result);
-            promoValidationSignatureRef.current = buildQuoteSignature(trimmedCode);
+            setAppliedPromo({ ...result, signature: buildQuoteSignature(trimmedCode) });
             setPromoError(null);
 
             // Check if this promo reveals hidden tickets
@@ -1408,7 +1372,6 @@ function PublicEventPageBody({
                         toast.success(`Unlocked ${unlocked.length} hidden ticket${unlocked.length === 1 ? '' : 's'}!`);
                     } else if (result.discountValue === '0' || result.discountValue === '0.00') {
                         setAppliedPromo(null);
-                        promoValidationSignatureRef.current = null;
                         setPromoError('Code is valid but no hidden tickets are currently available.');
                     }
                 } else {
@@ -1422,7 +1385,6 @@ function PublicEventPageBody({
                         toast.success(`Unlocked ${unlocked.length} hidden ticket${unlocked.length === 1 ? '' : 's'}!`);
                     } else if (unlocked && (result.discountValue === '0' || result.discountValue === '0.00')) {
                         setAppliedPromo(null);
-                        promoValidationSignatureRef.current = null;
                         // Reveal-only code but no tickets found
                         setPromoError('Code is valid but no hidden tickets are currently available.');
                     } else if (!unlocked) {
@@ -1433,7 +1395,6 @@ function PublicEventPageBody({
         } else {
             setAppliedPromo(null);
             setUnlockedTickets([]);
-            promoValidationSignatureRef.current = null;
             setPromoError(result.message || 'Invalid promo code');
         }
 
@@ -1491,7 +1452,6 @@ function PublicEventPageBody({
 
                 if (!result.valid) {
                     setUnlockedTickets([]);
-                    promoValidationSignatureRef.current = null;
                     setPromoError(result.message || 'This promo code is no longer valid.');
                     return;
                 }
@@ -1500,18 +1460,15 @@ function PublicEventPageBody({
                 // without running the normal apply flow that unlocks those tickets first.
                 if (result.revealsHiddenTickets) {
                     setUnlockedTickets([]);
-                    promoValidationSignatureRef.current = null;
                     setPromoError('Please apply this promo code again to restore hidden tickets.');
                     return;
                 }
 
-                setAppliedPromo(result);
-                promoValidationSignatureRef.current = buildQuoteSignature(code);
+                setAppliedPromo({ ...result, signature: buildQuoteSignature(code) });
                 setPromoError(null);
             } catch {
                 if (!cancelled) {
                     setUnlockedTickets([]);
-                    promoValidationSignatureRef.current = null;
                     setPromoError('Promo code validation failed. Please try again.');
                 }
             } finally {
@@ -1542,7 +1499,6 @@ function PublicEventPageBody({
         setAppliedPromo(null);
         setUnlockedTickets([]);
         setPromoCode('');
-        promoValidationSignatureRef.current = null;
         setPromoError(null);
     };
 
@@ -1660,26 +1616,20 @@ function PublicEventPageBody({
         });
     }, [event, cartItems, getCartItemUnitPrice]);
 
-    const hasQuoteSnapshot = Boolean(checkoutQuote);
-    const quoteAgeMs = lastQuoteAtRef.current ? Date.now() - lastQuoteAtRef.current : null;
-    const quoteTooOld = hasQuoteSnapshot && quoteAgeMs !== null && quoteAgeMs > QUOTE_MAX_AGE_MS;
-    const quoteFresh = hasQuoteSnapshot
-        && quoteSignature === lastQuoteSignatureRef.current
-        && !quoteTooOld
-        && !isDonationQuotePending;
-    const activeQuote = quoteFresh ? checkoutQuote : null;
+    const quoteTooOld = quoteSnapshot !== null && renderTime - quoteSnapshot.cachedAt > QUOTE_MAX_AGE_MS;
+    const currentSnapshot = quoteSnapshot?.signature === quoteSignature && !quoteTooOld ? quoteSnapshot : null;
+    const activeQuote = isDonationQuotePending ? null : currentSnapshot?.quote;
+    const quoteFresh = Boolean(activeQuote);
     const initiateCheckoutSignature = buildInitiateCheckoutSignature(event?.id, cartItems, {
         accessCode,
         currency: currencyCode,
         promoCode: appliedPromo?.code ?? null,
     });
-    const hasQuote = Boolean(activeQuote);
     const quoteSubtotal = activeQuote?.subtotal ?? totalAmount;
     const isPromoDiscountPendingForCurrentSelection =
         !activeQuote
-        && Boolean(appliedPromo)
-        && promoValidationSignatureRef.current !== null
-        && promoValidationSignatureRef.current === quoteSignature;
+        && quoteSignature !== null
+        && appliedPromo?.signature === quoteSignature;
     const quoteDiscountAmount = activeQuote?.discount ?? (isPromoDiscountPendingForCurrentSelection ? appliedPromoDiscountAmount : 0);
     const platformFeeAmount = activeQuote?.platformFee ?? 0;
     const organizerFeeAmount = activeQuote?.organizerFee ?? 0;
@@ -1717,7 +1667,7 @@ function PublicEventPageBody({
         ? 'Checking your promo code. Please wait.'
         : !appliedPromo
             ? 'Apply or remove this promo code before checkout.'
-            : hasQuoteError || activeQuote?.promoCodeApplied === false
+            : quoteError || activeQuote?.promoCodeApplied === false
                 ? 'This promo code no longer applies to your selection. Remove it or choose eligible tickets.'
                 : 'Checking your promo code. Please wait.';
     const isQuoteBlocked = hasSelections && (!quoteFresh || isRestoringPromo || isPromoCheckoutBlocked);
@@ -1727,7 +1677,7 @@ function PublicEventPageBody({
         : isQuoteUpdating
             ? 'Calculating...'
             : 'Unable to calculate totals';
-    const quoteTotalLabel = hasQuote
+    const quoteTotalLabel = quoteFresh
         ? `${currencySymbol}${grandTotal.toFixed(2)}`
         : quoteStatusLabel;
 
@@ -1763,7 +1713,7 @@ function PublicEventPageBody({
             return;
         }
         if (isPromoCheckoutBlocked) {
-            setPromoError(promoCheckoutBlockMessage);
+            if (!quoteError?.retryable) setPromoError(promoCheckoutBlockMessage);
             return;
         }
 
@@ -1779,6 +1729,7 @@ function PublicEventPageBody({
         isPromoCheckoutBlocked,
         itemCountForTracking,
         promoCheckoutBlockMessage,
+        quoteError,
         totalAmount,
     ]);
 
@@ -1819,9 +1770,16 @@ function PublicEventPageBody({
         ? `Too many requests. Retrying in ${cooldownRemaining}s.`
         : isQuoteUpdating
             ? 'Updating totals...'
-            : hasQuoteError
-                ? (quoteErrorMessage || 'Unable to calculate totals. Please wait or adjust your selection.')
-                : null;
+            : quoteError && (
+                <>
+                    {quoteError.message}
+                    {quoteError.retryable && (
+                        <button type="button" className="ml-1 underline" onClick={() => setQuoteRetry(n => n + 1)}>
+                            Retry totals
+                        </button>
+                    )}
+                </>
+            );
     const promoNoDiscountMessage = hasSelections && quoteFresh && quoteDiscountAmount === 0 && unlockedTickets.length === 0;
 
     const organizerFeeDetails = useMemo(() => {
@@ -1864,12 +1822,13 @@ function PublicEventPageBody({
     }, [quoteCooldownUntil]);
 
     useEffect(() => {
-        if (!checkoutQuote) {
-            return;
-        }
-        const interval = window.setInterval(() => setQuoteAgeTick((tick) => tick + 1), QUOTE_AGE_TICK_MS);
-        return () => window.clearInterval(interval);
-    }, [checkoutQuote]);
+        if (!currentSnapshot) return;
+        const remaining = currentSnapshot.cachedAt + QUOTE_MAX_AGE_MS - Date.now();
+        const timer = window.setTimeout(() => {
+            setQuoteSnapshot(previous => previous === currentSnapshot ? null : previous);
+        }, Math.max(0, remaining));
+        return () => window.clearTimeout(timer);
+    }, [currentSnapshot]);
 
     useEffect(() => {
         if (quoteCooldownUntil && cooldownRemaining <= 0) {
@@ -1879,66 +1838,53 @@ function PublicEventPageBody({
 
     useEffect(() => {
         if (!event?.id || !hasSelections) {
-            setCheckoutQuote(null);
+            setQuoteSnapshot(null);
             setIsQuoteLoading(false);
-            setHasQuoteError(false);
-            setQuoteErrorMessage(null);
-            lastQuoteSignatureRef.current = null;
-            lastQuoteAtRef.current = null;
+            setQuoteError(null);
             return;
         }
         if (!quoteSignature || quoteItems.length === 0) {
             setIsQuoteLoading(isDonationQuotePending);
-            setHasQuoteError(false);
-            setQuoteErrorMessage(null);
+            setQuoteError(null);
             return;
         }
 
         const previewAccessToken = isPreview ? previewToken ?? getAuthToken() ?? undefined : undefined;
         if (isPreview && !previewAccessToken) {
-            setCheckoutQuote(null);
+            setQuoteSnapshot(null);
             setIsQuoteLoading(false);
-            setHasQuoteError(false);
-            setQuoteErrorMessage(null);
+            setQuoteError(null);
             return;
         }
 
-        const isSameSignature = quoteSignature === lastQuoteSignatureRef.current && checkoutQuote;
-        const lastQuoteAt = lastQuoteAtRef.current ?? 0;
-        const quoteAgeMs = Date.now() - lastQuoteAt;
-        const isQuoteStale = isSameSignature && quoteAgeMs > QUOTE_MAX_AGE_MS;
-        if (isSameSignature && !isQuoteStale) {
-            setHasQuoteError(false);
-            setQuoteErrorMessage(null);
+        // Clearing an unrelated quote after a rejection must not retry the same selection.
+        if (currentSnapshot) {
+            setIsQuoteLoading(false);
+            setQuoteError(null);
             return;
         }
 
         const cached = quoteCacheRef.current.get(quoteSignature);
         if (cached && Date.now() - cached.cachedAt <= QUOTE_CACHE_TTL_MS) {
-            setCheckoutQuote(cached.quote);
+            setQuoteSnapshot(cached);
             setIsQuoteLoading(false);
-            setHasQuoteError(false);
-            setQuoteErrorMessage(null);
-            lastQuoteSignatureRef.current = quoteSignature;
-            lastQuoteAtRef.current = cached.cachedAt;
+            setQuoteError(null);
             return;
         }
 
         if (quoteCooldownUntil && Date.now() < quoteCooldownUntil) {
             setIsQuoteLoading(false);
-            setHasQuoteError(false);
-            setQuoteErrorMessage(null);
+            setQuoteError(null);
             return;
         }
 
         setIsQuoteLoading(true);
-        setHasQuoteError(false);
-        setQuoteErrorMessage(null);
+        setQuoteError(null);
 
-        const requestId = ++quoteRequestIdRef.current;
         const shouldRequestImmediately = pendingInitiateCheckout?.signature === quoteSignature;
         let cancelled = false;
-        const timer = window.setTimeout(async () => {
+        let timer: number;
+        const requestQuote = async (retry = false) => {
             const result = await getCheckoutQuote(event.id, {
                 items: quoteItems,
                 promoCode: appliedPromo?.code
@@ -1947,26 +1893,27 @@ function PublicEventPageBody({
                 accessToken: previewAccessToken
             });
 
-            if (cancelled || quoteRequestIdRef.current !== requestId) {
+            if (cancelled) {
+                return;
+            }
+
+            if (result.error?.retryable && !retry) {
+                timer = window.setTimeout(() => requestQuote(true), 1000);
                 return;
             }
 
             setIsQuoteLoading(false);
             if (result.quote) {
-                const cachedAt = Date.now();
-                quoteCacheRef.current.set(quoteSignature, { quote: result.quote, cachedAt });
-                lastQuoteSignatureRef.current = quoteSignature;
-                lastQuoteAtRef.current = cachedAt;
-                setCheckoutQuote(result.quote);
-                setHasQuoteError(false);
-                setQuoteErrorMessage(null);
+                const snapshot = { signature: quoteSignature, quote: result.quote, cachedAt: Date.now() };
+                quoteCacheRef.current.set(quoteSignature, snapshot);
+                setQuoteSnapshot(snapshot);
+                setQuoteError(null);
                 return;
             }
 
             if (result.error?.code === 'RATE_LIMIT_EXCEEDED' && result.error.retryAfter) {
                 setQuoteCooldownUntil(Date.now() + result.error.retryAfter * 1000);
-                setHasQuoteError(false);
-                setQuoteErrorMessage(null);
+                setQuoteError(null);
                 return;
             }
 
@@ -1993,21 +1940,21 @@ function PublicEventPageBody({
                 if (changed) {
                     setTicketQuantities(nextQuantities);
                     setAppliedPromo(null);
-                    promoValidationSignatureRef.current = null;
                     setPromoError(null);
-                    setHasQuoteError(false);
-                    setQuoteErrorMessage(null);
+                    setQuoteError(null);
                     const adjustmentMessage = result.error.message || 'Ticket quantities were adjusted to match availability.';
                     toast.error(adjustmentMessage);
                     return;
                 }
             }
 
-            setHasQuoteError(true);
-            setCheckoutQuote(null);
-            const backendIssues = result.error?.issues?.join(' ');
-            setQuoteErrorMessage(backendIssues || result.error?.message || 'Unable to calculate totals. Please wait or adjust your selection.');
-        }, shouldRequestImmediately ? 0 : 350);
+            setQuoteSnapshot(null);
+            setQuoteError({
+                message: result.error?.issues?.join(' ') || result.error?.message || 'Unable to calculate totals. Please adjust your selection.',
+                retryable: result.error?.retryable === true,
+            });
+        };
+        timer = window.setTimeout(requestQuote, shouldRequestImmediately ? 0 : 350);
 
         return () => {
             cancelled = true;
@@ -2024,9 +1971,9 @@ function PublicEventPageBody({
         pendingInitiateCheckout?.signature,
         isPreview,
         previewToken,
-        checkoutQuote,
+        currentSnapshot,
+        quoteRetry,
         quoteCooldownUntil,
-        quoteAgeTick,
         ticketQuantities
     ]);
 
@@ -2198,7 +2145,8 @@ function PublicEventPageBody({
         }
 
         if (requiresPerTicket) {
-            if (ticketAttendees.length !== totalTickets) {
+            if (ticketAttendees.length !== totalTickets ||
+                ticketAttendees.some((guest, index) => guest.ticketTypeId !== ticketFlowSelections[index].id)) {
                 return 'Please add attendee information for each ticket.';
             }
 
@@ -2246,14 +2194,8 @@ function PublicEventPageBody({
         // Save form draft before redirecting to Stripe
         saveDraft();
 
-        const latestQuoteAge = lastQuoteAtRef.current ? Date.now() - lastQuoteAtRef.current : null;
-        const isLatestQuoteTooOld = latestQuoteAge !== null && latestQuoteAge > QUOTE_MAX_AGE_MS;
-        const isQuoteReady = Boolean(checkoutQuote)
-            && quoteSignature === lastQuoteSignatureRef.current
-            && !isDonationQuotePending
-            && !restoredAppliedPromoCode
-            && !isPromoCheckoutBlocked
-            && !isLatestQuoteTooOld;
+        const isQuoteReady = currentSnapshot && !isQuoteBlocked
+            && Date.now() - currentSnapshot.cachedAt <= QUOTE_MAX_AGE_MS;
 
         if (!isQuoteReady) {
             setCheckoutError('Calculating totals. Please wait a moment and try again.');
@@ -2376,7 +2318,6 @@ function PublicEventPageBody({
                     return next;
                 });
                 setAppliedPromo(null);
-                promoValidationSignatureRef.current = null;
                 setPromoError(null);
                 const errorMessage = result.error || 'Ticket quantities were adjusted to match availability. Please review and try again.';
                 setCheckoutError(errorMessage);
@@ -2394,7 +2335,8 @@ function PublicEventPageBody({
 
         // If free order, redirect to success
         if (result.isFreeOrder && result.orderId) {
-            clearDraft(); // Clear saved form draft
+            try { if (DRAFT_KEY) sessionStorage.removeItem(DRAFT_KEY); }
+            catch { /* Storage can be blocked in third-party embeds. */ }
             if (await embedPurchaseHandoff?.(result.orderId, undefined, result.orderAccessToken)) return;
             const successParams = new URLSearchParams({ order_id: result.orderId });
             const proofFragment = result.orderAccessToken
@@ -3256,7 +3198,6 @@ function PublicEventPageBody({
                                                     setPromoCode(e.target.value.toUpperCase());
                                                     if (appliedPromo) {
                                                         setAppliedPromo(null);
-                                                        promoValidationSignatureRef.current = null;
                                                     }
                                                 }}
                                                 minLength={PROMO_CODE_MIN_LENGTH}
@@ -3290,7 +3231,7 @@ function PublicEventPageBody({
                                         {promoError && (
                                             <p className="text-xs text-red-600">{promoError}</p>
                                         )}
-                                        {appliedPromo && (
+                                        {appliedPromo && !quoteError && (
                                             <p className={cn(
                                                 'text-xs flex items-center gap-1',
                                                 promoNoDiscountMessage ? 'text-amber-600' : 'text-green-600'
@@ -3334,7 +3275,7 @@ function PublicEventPageBody({
                                                     <span>-{currencySymbol}{quoteDiscountAmount.toFixed(2)}</span>
                                                 </div>
                                             )}
-                                            {hasQuote ? (
+                                            {quoteFresh ? (
                                                 <>
                                                     {organizerFeeAmount > 0 && (
                                                         <div className="flex justify-between text-sm text-muted-foreground">
@@ -3522,7 +3463,7 @@ function PublicEventPageBody({
                                     </div>
                                 )}
 
-                                {hasQuote ? (
+                                {quoteFresh ? (
                                     <>
                                         {organizerFeeAmount > 0 && (
                                             <div className="flex justify-between items-center text-sm text-muted-foreground">
@@ -3570,7 +3511,7 @@ function PublicEventPageBody({
                                     <span
                                         className={cn(
                                             'text-xl md:text-3xl font-bold text-primary',
-                                            !hasQuote && 'text-sm md:text-base text-muted-foreground font-medium'
+                                            !quoteFresh && 'text-sm md:text-base text-muted-foreground font-medium'
                                         )}
                                     >
                                         {quoteTotalLabel}
@@ -3649,7 +3590,9 @@ function PublicEventPageBody({
                                             </div>
                                             <p className="text-xs text-muted-foreground mt-0.5">
                                                 {stepType === 'buyer' && 'Where should we send your tickets?'}
-                                                {stepType === 'ticket' && 'Provide attendee information for this ticket.'}
+                                                {stepType === 'ticket' && (ticketCartItems.length > 1
+                                                    ? ticketFlowSelections[currentTicketIndex]?.name
+                                                    : 'Provide attendee information for this ticket.')}
                                                 {stepType === 'confirm' && checkoutPresentation.confirmDescription}
                                             </p>
                                         </div>
@@ -3956,7 +3899,7 @@ function PublicEventPageBody({
                                                         <span
                                                             className={cn(
                                                                 'text-2xl font-bold text-foreground',
-                                                                !hasQuote && 'text-sm font-medium text-muted-foreground'
+                                                                !quoteFresh && 'text-sm font-medium text-muted-foreground'
                                                             )}
                                                         >
                                                             {quoteTotalLabel}
@@ -3990,19 +3933,19 @@ function PublicEventPageBody({
                                                                 <span>−{currencySymbol}{quoteDiscountAmount.toFixed(2)}</span>
                                                             </div>
                                                         )}
-                                                        {hasQuote && organizerFeeAmount > 0 && (
+                                                        {quoteFresh && organizerFeeAmount > 0 && (
                                                             <div className="flex justify-between text-muted-foreground">
                                                                 <span>{hasOrganizerFeeOverride ? 'Organiser fee (custom)' : 'Organiser fee'}</span>
                                                                 <span>{currencySymbol}{organizerFeeAmount.toFixed(2)}</span>
                                                             </div>
                                                         )}
-                                                        {hasQuote && platformFeeAmount > 0 && (
+                                                        {quoteFresh && platformFeeAmount > 0 && (
                                                             <div className="flex justify-between text-muted-foreground">
                                                                 <span>Platform fee</span>
                                                                 <span>{currencySymbol}{platformFeeAmount.toFixed(2)}</span>
                                                             </div>
                                                         )}
-                                                        {hasQuote && hasProcessingFeeRow && (
+                                                        {quoteFresh && hasProcessingFeeRow && (
                                                             <div className="flex items-start justify-between gap-3 text-muted-foreground">
                                                                 <span className="min-w-0">{processingFeeLabel}</span>
                                                                 <span className="shrink-0 text-right whitespace-nowrap">{processingFeeDisplay}</span>
@@ -4028,7 +3971,9 @@ function PublicEventPageBody({
                                                         <div className="space-y-1.5">
                                                             {ticketAttendees.map((att, i) => (
                                                                 <p key={i} className="text-sm text-foreground">
-                                                                    <span className="text-muted-foreground">Ticket {i + 1}:</span>{' '}
+                                                                    <span className="text-muted-foreground">
+                                                                        Ticket {i + 1}{ticketCartItems.length > 1 && ` (${ticketFlowSelections[i]?.name})`}:
+                                                                    </span>{' '}
                                                                     {att.name}
                                                                 </p>
                                                             ))}

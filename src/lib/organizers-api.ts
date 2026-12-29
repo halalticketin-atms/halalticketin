@@ -188,13 +188,6 @@ export const fetchOrganizerCollaborations = async (organizerId: string) => {
     return api.get<CollaborationsResponse>(`/api/v1/organizers/${organizerId}/collaborations`);
 };
 
-export const invitePartnerOrg = async (eventId: string, partnerOrgId: string, accessLevel: string = 'editor') => {
-    return api.post<{ collaborator: HostedCollaboration }>(
-        `/api/v1/events/${eventId}/collaborators`,
-        { partnerOrgId, accessLevel }
-    );
-};
-
 export const removeCollaboration = async (eventId: string, collaboratorId: string) => {
     return api.delete<{ success: boolean }>(`/api/v1/events/${eventId}/collaborators/${collaboratorId}`);
 };

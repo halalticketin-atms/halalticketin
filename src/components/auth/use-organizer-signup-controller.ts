@@ -1,7 +1,8 @@
 'use client';
 
-import { useCallback, useRef, useState, type ChangeEvent } from 'react';
+import { useCallback, useRef, useState } from 'react';
 
+import { useOrganizerAvatar } from './use-organizer-avatar';
 import api, { setAuthToken } from '@/lib/api';
 import { getAuthUiError, type AuthUiError } from '@/lib/auth-error-messages';
 import { getAuthCallbackUrl } from '@/lib/auth-onboarding-continuation';
@@ -18,18 +19,6 @@ import {
     type OrganizerSignupForm,
     type OrganizerSignupStep,
 } from './organizer-signup-rules';
-
-const ALLOWED_AVATAR_MIME_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'] as const;
-
-export function getOrganizerAvatarError(file: File): string | null {
-    if (!ALLOWED_AVATAR_MIME_TYPES.includes(file.type as (typeof ALLOWED_AVATAR_MIME_TYPES)[number])) {
-        return 'Please upload a JPG, PNG, GIF, or WebP image';
-    }
-    if (file.size > 5 * 1024 * 1024) {
-        return 'Image must be 5MB or less';
-    }
-    return null;
-}
 
 export async function requestOrganizerStripeConnect(
     organizerId: string,
@@ -200,8 +189,7 @@ export function useOrganizerSignupController({
     const [error, setError] = useState<AuthUiError | null>(null);
     const [organizerId, setOrganizerId] = useState<string | null>(null);
     const [pendingEmailConfirmation, setPendingEmailConfirmation] = useState(false);
-    const [avatarFile, setAvatarFile] = useState<File | null>(null);
-    const [avatarPreview, setAvatarPreview] = useState('');
+    const { avatarFile, avatarPreview, avatarInputRef, selectAvatar, removeAvatar } = useOrganizerAvatar(setError);
     const submissionInFlightRef = useRef(false);
 
     const updateField = useCallback(<K extends keyof OrganizerSignupForm>(
@@ -213,33 +201,6 @@ export function useOrganizerSignupController({
 
     const setErrorMessage = useCallback((message: string) => {
         setError({ message, showSupportLink: false });
-    }, []);
-
-    const selectAvatar = useCallback((event: ChangeEvent<HTMLInputElement>) => {
-        const file = event.target.files?.[0];
-        if (!file) {
-            return;
-        }
-        const avatarError = getOrganizerAvatarError(file);
-        if (avatarError) {
-            setErrorMessage(avatarError);
-            return;
-        }
-
-        setAvatarFile(file);
-        setError(null);
-        const reader = new FileReader();
-        reader.onloadend = () => {
-            if (typeof reader.result === 'string') {
-                setAvatarPreview(reader.result);
-            }
-        };
-        reader.readAsDataURL(file);
-    }, [setErrorMessage]);
-
-    const removeAvatar = useCallback(() => {
-        setAvatarFile(null);
-        setAvatarPreview('');
     }, []);
 
     const submit = useCallback(async () => {
@@ -423,6 +384,7 @@ export function useOrganizerSignupController({
         pendingEmailConfirmation,
         avatarFile,
         avatarPreview,
+        avatarInputRef,
         selectAvatar,
         removeAvatar,
         advance,

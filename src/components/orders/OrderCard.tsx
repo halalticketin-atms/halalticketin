@@ -1,6 +1,7 @@
 'use client';
 
 import { memo } from 'react';
+import { formatCurrency } from '@/lib/format-currency';
 import {
     MoreHorizontal,
     Mail,
@@ -74,26 +75,19 @@ interface OrderCardProps {
     onResendEmail: (orderId: string) => void;
     onRefund: (order: OrderResponse) => void;
     isResending?: boolean;
+    showDesktopActions?: boolean;
 }
 
-const statusBadges: Record<OrderStatus, string> = {
+export const statusBadges: Record<OrderStatus, string> = {
     completed: 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400',
     refunded: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400',
     partially_refunded: 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400',
 };
 
-const statusLabels: Record<OrderStatus, string> = {
+export const statusLabels: Record<OrderStatus, string> = {
     completed: 'Paid',
     refunded: 'Refunded',
     partially_refunded: 'Partial Refund',
-};
-
-const formatCurrency = (amount: number, currency: string) => {
-    try {
-        return new Intl.NumberFormat('en-GB', { style: 'currency', currency }).format(amount);
-    } catch {
-        return `£${amount.toFixed(2)}`;
-    }
 };
 
 const getInitials = (name: string | null) => {
@@ -129,6 +123,7 @@ function OrderCardComponent({
     onResendEmail,
     onRefund,
     isResending = false,
+    showDesktopActions = true,
 }: OrderCardProps) {
     const canResend = order.status === 'completed';
 
@@ -200,42 +195,41 @@ function OrderCardComponent({
                         )}
                     </div>
 
-                    {/* Desktop action menu */}
-                    <div className="hidden md:block" onClick={(e) => e.stopPropagation()}>
-                        <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                                <Button variant="ghost" size="icon" className="h-9 w-9">
-                                    <MoreHorizontal className="h-4 w-4" />
-                                </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end">
-                                <DropdownMenuItem onClick={() => onViewDetails(order)}>
-                                    <Eye className="mr-2 h-4 w-4" />
-                                    View Details
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                    onClick={() => onResendEmail(order.id)}
-                                    disabled={isResending || !canResend}
-                                >
-                                    <Mail className="mr-2 h-4 w-4" />
-                                    {isResending ? 'Sending...' : 'Resend Confirmation'}
-                                </DropdownMenuItem>
-                                <DropdownMenuSeparator />
-                                {(order.status === 'completed' || order.status === 'partially_refunded') && (
-                                    <DropdownMenuItem
-                                        className="text-destructive"
-                                        onClick={() => onRefund(order)}
-                                    >
-                                        <RefreshCw className="mr-2 h-4 w-4" />
-                                        Issue Refund
+                    {showDesktopActions && (
+                        <div className="hidden md:block" onClick={(e) => e.stopPropagation()}>
+                            <DropdownMenu>
+                                <DropdownMenuTrigger asChild>
+                                    <Button variant="ghost" size="icon" className="h-9 w-9">
+                                        <MoreHorizontal className="h-4 w-4" />
+                                    </Button>
+                                </DropdownMenuTrigger>
+                                <DropdownMenuContent align="end">
+                                    <DropdownMenuItem onClick={() => onViewDetails(order)}>
+                                        <Eye className="mr-2 h-4 w-4" />
+                                        View Details
                                     </DropdownMenuItem>
-                                )}
-                            </DropdownMenuContent>
-                        </DropdownMenu>
-                    </div>
+                                    <DropdownMenuItem
+                                        onClick={() => onResendEmail(order.id)}
+                                        disabled={isResending || !canResend}
+                                    >
+                                        <Mail className="mr-2 h-4 w-4" />
+                                        {isResending ? 'Sending...' : 'Resend Confirmation'}
+                                    </DropdownMenuItem>
+                                    <DropdownMenuSeparator />
+                                    {(order.status === 'completed' || order.status === 'partially_refunded') && (
+                                        <DropdownMenuItem
+                                            className="text-destructive"
+                                            onClick={() => onRefund(order)}
+                                        >
+                                            <RefreshCw className="mr-2 h-4 w-4" />
+                                            Issue Refund
+                                        </DropdownMenuItem>
+                                    )}
+                                </DropdownMenuContent>
+                            </DropdownMenu>
+                        </div>
+                    )}
                 </div>
-
-
             </div>
         </div>
     );

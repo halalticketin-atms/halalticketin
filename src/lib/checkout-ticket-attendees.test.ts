@@ -2,10 +2,26 @@ import { describe, expect, it } from 'vitest';
 
 import {
   buildTicketAttendeesWithBuyerAsFirst,
+  matchCheckoutAttendees,
   normalizeCheckoutTicketAttendee,
   serializeCheckoutTicketAttendee,
   validateCheckoutTicketAttendee,
 } from './checkout-ticket-attendees';
+
+it('keeps the VIP guest and answers when the buyer adds, removes or replaces other tickets', () => {
+  const general = { id: 'general' };
+  const vip = { id: 'vip' };
+  const guests = [
+    normalizeCheckoutTicketAttendee({ ticketTypeId: general.id, name: 'Alex' }),
+    normalizeCheckoutTicketAttendee({ ticketTypeId: vip.id, name: 'Sam', customAnswers: { meal: 'Veg' } }),
+  ];
+  const expanded = matchCheckoutAttendees(guests, [general, general, vip]);
+  expect(expanded[1].name).toBe('');
+  expect(expanded[2]).toEqual(guests[1]);
+  const replaced = matchCheckoutAttendees(guests, [vip, { id: 'balcony' }]);
+  expect(replaced[0]).toEqual(guests[1]);
+  expect(replaced[1].name).toBe('');
+});
 
 describe('validateCheckoutTicketAttendee', () => {
   it('requires standard attendee fields for non-gift tickets', () => {
@@ -257,6 +273,15 @@ describe('serializeCheckoutTicketAttendee', () => {
 });
 
 describe('buildTicketAttendeesWithBuyerAsFirst', () => {
+  it('leaves a newly inserted first ticket blank when the buyer already has a ticket', () => {
+    const buyer = { name: 'Buyer Name', gender: 'female', age: '29' } as const;
+    const vip = normalizeCheckoutTicketAttendee({ ticketTypeId: 'vip', ...buyer });
+    const attendees = matchCheckoutAttendees([vip], [{ id: 'general' }, { id: 'vip' }]);
+    expect(buildTicketAttendeesWithBuyerAsFirst({
+      attendees, buyer, previousBuyer: buyer, totalTickets: 2,
+    })).toEqual([normalizeCheckoutTicketAttendee({ ticketTypeId: 'general' }), vip]);
+  });
+
   it('prefills the first ticket with buyer core details and leaves later tickets blank', () => {
     const attendees = buildTicketAttendeesWithBuyerAsFirst({
       attendees: [],

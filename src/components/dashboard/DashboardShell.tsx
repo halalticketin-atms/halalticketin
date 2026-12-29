@@ -12,10 +12,10 @@ interface DashboardShellProps {
 
 export function DashboardShell({ organizerId, children }: DashboardShellProps) {
     const pathname = usePathname();
-    // Binding the open state to the current pathname closes the drawer automatically
-    // on navigation without triggering an extra effect render.
     const [openForPathname, setOpenForPathname] = useState<string | null>(null);
     const mobileMenuOpen = openForPathname === pathname;
+    // Browser navigation skips the drawer links. Forget the old path so Forward stays closed.
+    if (openForPathname !== null && !mobileMenuOpen) setOpenForPathname(null);
 
     const handleMobileOpenChange = useCallback((open: boolean) => {
         setOpenForPathname(open ? pathname : null);

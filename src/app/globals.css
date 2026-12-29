@@ -236,28 +236,10 @@
     background-color: var(--card);
   }
 
-  /* Mobile-optimized glass effect - solid bg on mobile, blur on desktop */
-  .glass-mobile-safe {
-    background-color: rgba(255, 255, 255, 0.9);
-    border: 1px solid var(--border);
-  }
-
   @supports (color: color-mix(in oklch, white, transparent)) {
     .glass-surface {
       border: 1px solid color-mix(in oklch, var(--border), transparent 30%);
       background-color: color-mix(in oklch, var(--card), transparent 20%);
-    }
-
-    .glass-mobile-safe {
-      border: 1px solid color-mix(in oklch, var(--border), transparent 30%);
-    }
-  }
-
-  @media (min-width: 768px) {
-    .glass-mobile-safe {
-      background-color: rgba(255, 255, 255, 0.6);
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
     }
   }
 
@@ -284,21 +266,6 @@
       opacity: 1;
       transform: none;
     }
-  }
-
-  .gradient-border {
-    position: relative;
-    background: linear-gradient(var(--background), var(--background)) padding-box,
-      linear-gradient(90deg, #0ea5e9 0%, #4ade80 100%) border-box;
-    border: 3px solid transparent;
-    border-radius: var(--radius);
-  }
-
-  /* Option 3: Gradient Background Card */
-  .gradient-card-bg {
-    background: linear-gradient(90deg, #f0fdf4 0%, #ecfeff 100%);
-    border-radius: var(--radius-xl);
-    box-shadow: 0 4px 24px -4px rgba(0, 0, 0, 0.08);
   }
 
   /* Hide scrollbar utility for cleaner mobile horizontal scrolling */
@@ -344,8 +311,6 @@
     radial-gradient(at 80% 50%, oklch(0.78 0.14 165 / 0.05) 0px, transparent 50%);
 }
 
-/* Brand text gradient */
-/* Brand text gradient */
 /* Brand text gradient */
 .text-gradient {
   background: linear-gradient(135deg,

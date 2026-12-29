@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback, createContext, useContext, useMemo, useRef } from 'react';
 import type { ReactNode } from 'react';
-import { FALLBACK_EXCHANGE_RATES, SUPPORTED_CURRENCIES, type SupportedCurrency } from '@/lib/fees';
+import { FALLBACK_EXCHANGE_RATES, SUPPORTED_CURRENCIES } from '@/lib/fees';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 const CACHE_KEY = 'halal-ticketin:exchange-rates';
@@ -217,11 +217,4 @@ export function useExchangeRates() {
     }
 
     return context;
-}
-
-/**
- * Get list of supported currency codes
- */
-export function getSupportedCurrencyCodes(): SupportedCurrency[] {
-    return Object.keys(SUPPORTED_CURRENCIES) as SupportedCurrency[];
 }

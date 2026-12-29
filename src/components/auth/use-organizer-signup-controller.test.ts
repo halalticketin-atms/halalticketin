@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { getAvatarError } from '@/lib/avatar';
 import { createOrganizerSignupForm } from './organizer-signup-rules';
 import {
-    getOrganizerAvatarError,
     ORGANIZER_SIGNUP_STEPS,
     requestOrganizerStripeConnect,
     resendOrganizerVerificationEmail,
@@ -145,17 +145,17 @@ describe('organiser signup controller continuations', () => {
 
     it('shares logo validation rules across signup presentations', () => {
         expect(
-            getOrganizerAvatarError(new File(['logo'], 'logo.svg', { type: 'image/svg+xml' })),
+            getAvatarError(new File(['logo'], 'logo.svg', { type: 'image/svg+xml' })),
         ).toBe('Please upload a JPG, PNG, GIF, or WebP image');
         expect(
-            getOrganizerAvatarError(
+            getAvatarError(
                 new File([new Uint8Array(5 * 1024 * 1024 + 1)], 'logo.png', {
                     type: 'image/png',
                 }),
             ),
         ).toBe('Image must be 5MB or less');
         expect(
-            getOrganizerAvatarError(new File(['logo'], 'logo.png', { type: 'image/png' })),
+            getAvatarError(new File(['logo'], 'logo.png', { type: 'image/png' })),
         ).toBeNull();
     });
 

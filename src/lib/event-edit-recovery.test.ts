@@ -1,3 +1,4 @@
+import { MemoryStorage } from './test/memory-storage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -12,34 +13,6 @@ import {
     type EventLocationFields,
     validateEventLocation,
 } from './event-location-validation';
-
-class MemoryStorage implements Storage {
-    private store = new Map<string, string>();
-
-    get length() {
-        return this.store.size;
-    }
-
-    clear() {
-        this.store.clear();
-    }
-
-    getItem(key: string) {
-        return this.store.has(key) ? this.store.get(key)! : null;
-    }
-
-    key(index: number) {
-        return Array.from(this.store.keys())[index] ?? null;
-    }
-
-    removeItem(key: string) {
-        this.store.delete(key);
-    }
-
-    setItem(key: string, value: string) {
-        this.store.set(key, value);
-    }
-}
 
 const makeSnapshot = (overrides: Partial<EventEditRecoverySnapshot> = {}): EventEditRecoverySnapshot => ({
     eventId: '550e8400-e29b-41d4-a716-446655440000',
@@ -106,9 +79,12 @@ describe('event edit recovery storage', () => {
     });
 
     it('ignores recovery snapshots for a different event id', () => {
-        writeEventEditRecovery('550e8400-e29b-41d4-a716-446655440000', makeSnapshot());
-
-        expect(readEventEditRecovery('550e8400-e29b-41d4-a716-446655440999')).toBeNull();
+        const snapshot = makeSnapshot();
+        const otherEvent = '550e8400-e29b-41d4-a716-446655440999';
+        writeEventEditRecovery(snapshot.eventId, snapshot);
+        expect(readEventEditRecovery(otherEvent)).toBeNull();
+        writeEventEditRecovery(snapshot.eventId, { ...snapshot, draft: { ...snapshot.draft, eventId: otherEvent } });
+        expect(readEventEditRecovery(snapshot.eventId)).toBeNull();
     });
 
     it('ignores stale recovery snapshots older than the backend event update time', () => {

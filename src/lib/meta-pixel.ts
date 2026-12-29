@@ -1,5 +1,7 @@
 'use client';
 
+import { getCookieDomains } from '@/lib/cookie-domains';
+
 type FbqFunction = {
     (...args: unknown[]): void;
     queue?: unknown[];
@@ -20,24 +22,6 @@ declare global {
 const initializedPixels = new Set<string>();
 const pixelsInitializedWithUserData = new Set<string>();
 const META_PIXEL_COOKIE_NAMES = ['_fbp', '_fbc'];
-
-const getCookieDomains = () => {
-    if (typeof window === 'undefined') {
-        return [null];
-    }
-
-    const hostname = window.location.hostname;
-    const labels = hostname.split('.').filter(Boolean);
-    const registrableDomain = labels.length >= 2 ? labels.slice(-2).join('.') : hostname;
-
-    return Array.from(new Set([
-        null,
-        hostname,
-        `.${hostname}`,
-        registrableDomain,
-        `.${registrableDomain}`,
-    ]));
-};
 
 const ensureBaseSnippet = () => {
     if (typeof window === 'undefined') {
@@ -63,10 +47,6 @@ const ensureBaseSnippet = () => {
         window._fbq = window.fbq;
     }
     window.fbq.disablePushState = true;
-};
-
-export const ensureMetaPixel = () => {
-    ensureBaseSnippet();
 };
 
 export interface MetaAdvancedMatching {

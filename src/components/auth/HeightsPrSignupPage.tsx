@@ -1,5 +1,6 @@
 'use client';
 
+import { AVATAR_ACCEPT } from '@/lib/avatar';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -19,7 +20,7 @@ import {
     UserRound,
     X,
 } from 'lucide-react';
-import { useRef, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -157,7 +158,6 @@ function HeightsPrSignupForm({
 }) {
     const router = useRouter();
     const { refresh } = useAuth();
-    const avatarInputRef = useRef<HTMLInputElement>(null);
     const [showPassword, setShowPassword] = useState(false);
     const controller = useOrganizerSignupController({
         authenticated,
@@ -259,10 +259,10 @@ function HeightsPrSignupForm({
                         <div className="flex items-center gap-4 border-b border-[#d7d1c5] pb-5">
                             <div className="relative">
                                 <input
-                                    ref={avatarInputRef}
+                                    ref={controller.avatarInputRef}
                                     id="heightspr-logo"
                                     type="file"
-                                    accept="image/jpeg,image/png,image/gif,image/webp"
+                                    accept={AVATAR_ACCEPT}
                                     onChange={controller.selectAvatar}
                                     className="sr-only"
                                 />
@@ -286,12 +286,7 @@ function HeightsPrSignupForm({
                                 {controller.avatarPreview ? (
                                     <button
                                         type="button"
-                                        onClick={() => {
-                                            controller.removeAvatar();
-                                            if (avatarInputRef.current) {
-                                                avatarInputRef.current.value = '';
-                                            }
-                                        }}
+                                        onClick={controller.removeAvatar}
                                         aria-label="Remove logo"
                                         className="absolute -right-1 top-0 flex h-6 w-6 items-center justify-center rounded-full bg-[var(--brand-teal)] text-white"
                                     >

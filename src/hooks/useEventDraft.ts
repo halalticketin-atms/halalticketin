@@ -71,6 +71,8 @@ export interface DraftTicketType {
 
 export interface DraftPromoCode {
   id: string;
+  saved?: { updatedAt: string; timeZone?: string };
+  edited?: boolean;
   code: string;
   discountType: 'percentage' | 'fixed';
   discountValue: string;
@@ -91,6 +93,7 @@ export interface DraftEventInitial {
   formData?: Partial<DraftFormData>;
   tickets?: DraftTicketType[];
   promoCodes?: DraftPromoCode[];
+  removedPromos?: { id: string; updatedAt: string }[];
   currentStep?: number;
   currentSubStep?: string;
   preserveEmptyTickets?: boolean;
@@ -317,7 +320,7 @@ export function useEventDraft(initial?: DraftEventInitial, totalSteps: number = 
     field: K,
     value: DraftPromoCode[K],
   ) => {
-    setPromoCodes((prev) => prev.map((promo) => (promo.id === id ? { ...promo, [field]: value } : promo)));
+    setPromoCodes((prev) => prev.map((promo) => (promo.id === id ? { ...promo, [field]: value, edited: true } : promo)));
   };
 
   const removePromoCode = (id: string) => {

@@ -18,7 +18,7 @@ import { usePublicEvents } from '@/hooks/usePublicEvents';
 import { PublicEventRecord } from '@/lib/events-api';
 import type { PublicEventsSnapshot } from '@/lib/public-events-data';
 import { FavoriteButton } from '@/components/ui/FavoriteButton';
-import { getSafeTimeZone } from '@/lib/timezone';
+import { formatEventDateTime } from '@/lib/timezone';
 
 const categories = ['All', 'Conference', 'Workshop', 'Iftar', 'Sisters', 'Youth', 'Charity', 'Education', 'Other'];
 const useIsomorphicLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect;
@@ -27,30 +27,8 @@ const useIsomorphicLayoutEffect = typeof window === 'undefined' ? useEffect : us
  * Transform a public event record into display format.
  */
 export function formatEventForDisplay(event: PublicEventRecord) {
-    const start = event.startDatetime ? new Date(event.startDatetime) : null;
-    const timeZone = getSafeTimeZone(event.timezone);
-
-    const date = start
-        ? start.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'long', timeZone })
-        : 'Date TBD';
-
-    const time = start
-        ? start.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone })
-        : '';
-
-    let location = 'Location TBD';
-    if (event.locationType === 'online') {
-        location = 'Online Event';
-    } else if (event.city) {
-        location = event.city;
-    }
-
-    let venue = '';
-    if (event.venue) {
-        venue = event.venue;
-    } else if (event.locationType === 'online') {
-        venue = 'Online';
-    }
+    const online = event.locationType === 'online';
+    const { date, time } = formatEventDateTime(event);
 
     return {
         id: event.id,
@@ -58,12 +36,10 @@ export function formatEventForDisplay(event: PublicEventRecord) {
         title: event.title || 'Untitled Event',
         date,
         time,
-        location,
-        venue,
-        price: null as number | null, // Price unknown from list endpoint - requires fetching ticket data
+        location: online ? 'Online Event' : event.city || 'Location TBD',
+        venue: event.venue || (online ? 'Online' : ''),
         category: event.category ?? 'Other',
         imageUrl: event.bannerImageUrl,
-        attendees: 0, // Placeholder
         organizerName: event.organizerName,
         organizerAvatarUrl: event.organizerAvatarUrl,
         // Pass through favorite status from API (null if unauthenticated)
@@ -107,17 +83,18 @@ export default function BrowseEventsClient({ initialData }: { initialData: Publi
     }, [publicEvents]);
 
     const filteredEvents = useMemo(() => {
+        const query = searchQuery.toLowerCase();
+        const location = locationFilter.toLowerCase();
         return events.filter((event) => {
             const matchesSearch = searchQuery === '' ||
-                event.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                event.location.toLowerCase().includes(searchQuery.toLowerCase());
+                event.title.toLowerCase().includes(query) ||
+                event.location.toLowerCase().includes(query);
             const matchesLocation = locationFilter === '' ||
-                event.location.toLowerCase().includes(locationFilter.toLowerCase()) ||
-                event.venue.toLowerCase().includes(locationFilter.toLowerCase());
-            // Handle comma-separated categories from backend
-            const eventCategories = event.category.split(',').map((c) => c.trim());
-            const matchesCategory = selectedCategory === 'All' || eventCategories.includes(selectedCategory);
-            return matchesSearch && matchesLocation && matchesCategory;
+                event.location.toLowerCase().includes(location) ||
+                event.venue.toLowerCase().includes(location);
+            return matchesSearch && matchesLocation && (
+                selectedCategory === 'All' || event.category.split(',').some(c => c.trim() === selectedCategory)
+            );
         });
     }, [events, searchQuery, locationFilter, selectedCategory]);
 
@@ -302,7 +279,7 @@ export default function BrowseEventsClient({ initialData }: { initialData: Publi
                                                         {event.date}
                                                     </p>
                                                     <p className="mt-0.5 text-xs font-medium text-foreground">
-                                                        {event.price === null ? 'View' : event.price === 0 ? 'Free' : `£${event.price}`}
+                                                        View
                                                     </p>
                                                 </div>
                                             </Card>

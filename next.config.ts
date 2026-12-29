@@ -42,6 +42,15 @@ const nextConfig: NextConfig = {
   experimental: {
     agentUpgrade: 'security',
   },
+  // Keep old image links working without shipping duplicate files.
+  async rewrites() {
+    return [
+      { source: '/logos/HT-icon.png', destination: '/images/HT-icon.png' },
+      { source: '/images/ht-logo.png', destination: '/logos/ht-logo.png' },
+      { source: '/images/HT%20Logo-ticketcoloured.png', destination: '/logos/ht-logo.png' },
+      { source: '/logos/HT%20Logo-ticketcoloured.png', destination: '/logos/ht-logo.png' },
+    ];
+  },
   async redirects() {
     return [
       {

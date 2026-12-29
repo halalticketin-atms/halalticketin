@@ -1,6 +1,7 @@
 'use client';
 
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { subscribeToVisibleReportRefresh, useVisibleReportRefresh } from '@/hooks/useVisibleReportRefresh';
+import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
     AlertTriangle,
@@ -80,22 +81,6 @@ import {
     type CheckoutSweeperAuditResponse,
 } from '@/lib/admin-api';
 
-const REPORT_REFRESH_INTERVAL_MS = 30_000;
-
-function useVisibleReportRefresh(refresh: () => void) {
-    useEffect(() => {
-        const refreshIfVisible = () => {
-            if (document.visibilityState === 'visible') refresh();
-        };
-        const intervalId = window.setInterval(refreshIfVisible, REPORT_REFRESH_INTERVAL_MS);
-        document.addEventListener('visibilitychange', refreshIfVisible);
-        return () => {
-            window.clearInterval(intervalId);
-            document.removeEventListener('visibilitychange', refreshIfVisible);
-        };
-    }, [refresh]);
-}
-
 // =====================
 // Types
 // =====================
@@ -164,20 +149,20 @@ type CharityResponse = {
 // Utility Functions
 // =====================
 
+const timestampFormat = new Intl.DateTimeFormat('en-GB', { dateStyle: 'long', timeStyle: 'short' });
+const dateOptions = { day: 'numeric', month: 'long', year: 'numeric' } as const;
+const localDateFormat = new Intl.DateTimeFormat('en-GB', dateOptions);
+const utcDateFormat = new Intl.DateTimeFormat('en-GB', { ...dateOptions, timeZone: 'UTC' });
+
 const formatTimestamp = (value: string) => {
     const date = new Date(value);
-    if (Number.isNaN(date.getTime())) return 'Unknown time';
-    return new Intl.DateTimeFormat('en-GB', {
-        dateStyle: 'long',
-        timeStyle: 'short',
-    }).format(date);
+    return Number.isNaN(date.getTime()) ? 'Unknown time' : timestampFormat.format(date);
 };
 
 const formatRelativeTime = (value: string) => {
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return 'Unknown';
-    const now = new Date();
-    const diffMs = now.getTime() - date.getTime();
+    const diffMs = Date.now() - date.getTime();
     const diffMins = Math.floor(diffMs / 60000);
     const diffHours = Math.floor(diffMins / 60);
     const diffDays = Math.floor(diffHours / 24);
@@ -189,16 +174,11 @@ const formatRelativeTime = (value: string) => {
     return formatTimestamp(value);
 };
 
-const formatDate = (value: string | null, timeZone?: string) => {
+const formatDate = (value: string | null, timeZone?: 'UTC') => {
     if (!value) return '-';
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return '-';
-    return new Intl.DateTimeFormat('en-GB', {
-        day: 'numeric',
-        month: 'long',
-        year: 'numeric',
-        timeZone,
-    }).format(date);
+    return (timeZone === 'UTC' ? utcDateFormat : localDateFormat).format(date);
 };
 
 const formatPrice = (amount: number, currency: string) => {
@@ -220,6 +200,7 @@ type SalesState = AdminEvent['salesState'];
 
 type SalesStateMeta = {
     label: string;
+    compactLabel?: string;
     icon: LucideIcon;
     badge: string;
     dot: string;
@@ -228,12 +209,14 @@ type SalesStateMeta = {
 const SALES_STATE_META: Record<SalesState, SalesStateMeta> = {
     live: {
         label: 'Live - on sale',
+        compactLabel: 'Live',
         icon: Radio,
         badge: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/25',
         dot: 'bg-emerald-500',
     },
     not_on_sale: {
         label: 'Not on sale yet',
+        compactLabel: 'Paused',
         icon: Hourglass,
         badge: 'bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-500/25',
         dot: 'bg-sky-500',
@@ -246,6 +229,7 @@ const SALES_STATE_META: Record<SalesState, SalesStateMeta> = {
     },
     private: {
         label: 'Private - link only',
+        compactLabel: 'Private',
         icon: Lock,
         badge: 'bg-violet-500/10 text-violet-700 dark:text-violet-300 border-violet-500/25',
         dot: 'bg-violet-500',
@@ -276,44 +260,8 @@ const SALES_STATE_META: Record<SalesState, SalesStateMeta> = {
     },
 };
 
-const SALES_STATE_ORDER: SalesState[] = [
-    'live',
-    'not_on_sale',
-    'sold_out',
-    'private',
-    'previous',
-    'draft',
-    'cancelled',
-    'archived',
-];
-
-const compactNumber = (value: number) =>
-    new Intl.NumberFormat('en-GB', { notation: 'compact', maximumFractionDigits: 1 }).format(value);
-
-const getCompactSalesStateLabel = (state: SalesState) => {
-    switch (state) {
-        case 'live':
-            return 'Live';
-        case 'not_on_sale':
-            return 'Paused';
-        case 'sold_out':
-            return 'Sold out';
-        case 'private':
-            return 'Private';
-        case 'previous':
-            return 'Previous';
-        case 'draft':
-            return 'Draft';
-        case 'cancelled':
-            return 'Cancelled';
-        case 'archived':
-            return 'Archived';
-    }
-};
-
-// =====================
-// Chart Component
-// =====================
+const SALES_STATE_ORDER = Object.keys(SALES_STATE_META) as SalesState[];
+const compactNumber = new Intl.NumberFormat('en-GB', { notation: 'compact', maximumFractionDigits: 1 });
 
 function PlatformTrendsChart({
     data,
@@ -516,6 +464,72 @@ function Pagination({
     );
 }
 
+const tableTitles = {
+    users: { title: 'Users', icon: Users, color: 'text-[var(--brand-teal)]' },
+    organizers: { title: 'Organizers', icon: Building2, color: 'text-purple-500' },
+    events: { title: 'Events', icon: Calendar, color: 'text-amber-500' },
+};
+
+function TableToolbar({ table, total, search, onSearch, children }: {
+    table: keyof typeof tableTitles;
+    total: number;
+    search: string;
+    onSearch: (value: string) => void;
+    children: ReactNode;
+}) {
+    const { title, icon: Icon, color } = tableTitles[table];
+    const wide = table === 'events';
+    return (
+        <div className={wide
+            ? 'flex flex-col gap-3 xl:flex-row xl:items-start xl:justify-between'
+            : 'flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3'}>
+            <CardTitle className="text-lg flex items-center gap-2">
+                <Icon className={`h-5 w-5 ${color}`} />
+                {title}
+                <Badge variant="secondary" className="ml-2">{total}</Badge>
+            </CardTitle>
+            <div className={wide
+                ? 'flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center xl:justify-end'
+                : 'flex gap-2 flex-wrap'}>
+                <div className={wide ? 'relative min-w-[220px] flex-1 sm:flex-none' : 'relative flex-1 sm:flex-none'}>
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                    <Input
+                        placeholder={`Search ${table}...`}
+                        className={wide ? 'h-9 w-full pl-8 sm:w-[240px]' : 'pl-8 h-9 w-full sm:w-[200px]'}
+                        value={search}
+                        onChange={(e) => onSearch(e.target.value)}
+                    />
+                </div>
+                {children}
+            </div>
+        </div>
+    );
+}
+
+function PaginatedTable({ isLoading, pagination, onPageChange, children }: {
+    isLoading: boolean;
+    pagination: { offset: number; limit: number; total: number };
+    onPageChange: (offset: number) => void;
+    children: () => ReactNode;
+}) {
+    return (
+        <CardContent className="px-0">
+            {isLoading ? (
+                <div className="h-40 flex items-center justify-center">
+                    <div className="h-8 w-8 rounded-full border-4 border-primary/30 border-t-primary animate-spin" />
+                </div>
+            ) : (
+                <>
+                    <div className="overflow-x-auto">
+                        <table className="w-full text-sm">{children()}</table>
+                    </div>
+                    <Pagination {...pagination} onPageChange={onPageChange} />
+                </>
+            )}
+        </CardContent>
+    );
+}
+
 function UsersTable() {
     const [users, setUsers] = useState<AdminUser[]>([]);
     const [pagination, setPagination] = useState({ limit: 25, offset: 0, total: 0 });
@@ -563,90 +577,64 @@ function UsersTable() {
     return (
         <Card className="border-border/60">
             <CardHeader className="pb-3">
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                    <CardTitle className="text-lg flex items-center gap-2">
-                        <Users className="h-5 w-5 text-[var(--brand-teal)]" />
-                        Users
-                        <Badge variant="secondary" className="ml-2">{pagination.total}</Badge>
-                    </CardTitle>
-                    <div className="flex gap-2 flex-wrap">
-                        <div className="relative flex-1 sm:flex-none">
-                            <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                            <Input
-                                placeholder="Search users..."
-                                className="pl-8 h-9 w-full sm:w-[200px]"
-                                value={search}
-                                onChange={(e) => handleSearch(e.target.value)}
-                            />
-                        </div>
-                        <select
-                            className="h-9 px-3 rounded-md border bg-background text-sm"
-                            value={filter}
-                            onChange={(e) => handleFilterChange(e.target.value as 'all' | 'true' | 'false')}
-                        >
-                            <option value="all">All Users</option>
-                            <option value="true">Organizers Only</option>
-                            <option value="false">Attendees Only</option>
-                        </select>
-                    </div>
-                </div>
+                <TableToolbar table="users" total={pagination.total} search={search} onSearch={handleSearch}>
+                    <select
+                        className="h-9 px-3 rounded-md border bg-background text-sm"
+                        value={filter}
+                        onChange={(e) => handleFilterChange(e.target.value as 'all' | 'true' | 'false')}
+                    >
+                        <option value="all">All Users</option>
+                        <option value="true">Organizers Only</option>
+                        <option value="false">Attendees Only</option>
+                    </select>
+                </TableToolbar>
             </CardHeader>
-            <CardContent className="px-0">
-                {isLoading ? (
-                    <div className="h-40 flex items-center justify-center">
-                        <div className="h-8 w-8 rounded-full border-4 border-primary/30 border-t-primary animate-spin" />
-                    </div>
-                ) : (
+            <PaginatedTable
+                isLoading={isLoading}
+                pagination={pagination}
+                onPageChange={offset => fetchUsers({ offset })}
+            >
+                {() => (
                     <>
-                        <div className="overflow-x-auto">
-                            <table className="w-full text-sm">
-                                <thead>
-                                    <tr className="border-b border-border/60 bg-muted/30">
-                                        <th className="px-4 py-3 text-left font-medium text-muted-foreground">Name</th>
-                                        <th className="px-4 py-3 text-left font-medium text-muted-foreground hidden sm:table-cell">Email</th>
-                                        <th className="px-4 py-3 text-left font-medium text-muted-foreground">Type</th>
-                                        <th className="px-4 py-3 text-left font-medium text-muted-foreground hidden md:table-cell">Organization</th>
-                                        <th className="px-4 py-3 text-left font-medium text-muted-foreground hidden lg:table-cell">Joined</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {users.map((user) => (
-                                        <tr key={user.id} className="border-b border-border/40 hover:bg-muted/20 transition-colors">
-                                            <td className="px-4 py-3">
-                                                <div>
-                                                    <p className="font-medium truncate max-w-[150px]">{user.name || 'Unnamed'}</p>
-                                                    <p className="text-xs text-muted-foreground sm:hidden truncate max-w-[150px]">{user.email}</p>
-                                                    <p className="text-xs text-muted-foreground lg:hidden">
-                                                        Joined {formatDate(user.createdAt)}
-                                                    </p>
-                                                </div>
-                                            </td>
-                                            <td className="px-4 py-3 hidden sm:table-cell text-muted-foreground truncate max-w-[200px]">{user.email}</td>
-                                            <td className="px-4 py-3">
-                                                <Badge variant={user.isOrganizer ? 'default' : 'secondary'} className="text-xs">
-                                                    {user.isOrganizer ? 'Organizer' : 'Attendee'}
-                                                </Badge>
-                                            </td>
-                                            <td className="px-4 py-3 hidden md:table-cell text-muted-foreground truncate max-w-[150px]">
-                                                {user.organizer?.name || '-'}
-                                            </td>
-                                            <td className="px-4 py-3 hidden lg:table-cell text-muted-foreground text-xs">
-                                                {formatDate(user.createdAt)}
-                                            </td>
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
-                        </div>
-                        <Pagination
-                            offset={pagination.offset}
-                            limit={pagination.limit}
-                            total={pagination.total}
-                            onPageChange={(offset) => fetchUsers({ offset })}
-                        />
+                        <thead>
+                            <tr className="border-b border-border/60 bg-muted/30">
+                                <th className="px-4 py-3 text-left font-medium text-muted-foreground">Name</th>
+                                <th className="px-4 py-3 text-left font-medium text-muted-foreground hidden sm:table-cell">Email</th>
+                                <th className="px-4 py-3 text-left font-medium text-muted-foreground">Type</th>
+                                <th className="px-4 py-3 text-left font-medium text-muted-foreground hidden md:table-cell">Organization</th>
+                                <th className="px-4 py-3 text-left font-medium text-muted-foreground hidden lg:table-cell">Joined</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {users.map((user) => (
+                                <tr key={user.id} className="border-b border-border/40 hover:bg-muted/20 transition-colors">
+                                    <td className="px-4 py-3">
+                                        <div>
+                                            <p className="font-medium truncate max-w-[150px]">{user.name || 'Unnamed'}</p>
+                                            <p className="text-xs text-muted-foreground sm:hidden truncate max-w-[150px]">{user.email}</p>
+                                            <p className="text-xs text-muted-foreground lg:hidden">
+                                                Joined {formatDate(user.createdAt)}
+                                            </p>
+                                        </div>
+                                    </td>
+                                    <td className="px-4 py-3 hidden sm:table-cell text-muted-foreground truncate max-w-[200px]">{user.email}</td>
+                                    <td className="px-4 py-3">
+                                        <Badge variant={user.isOrganizer ? 'default' : 'secondary'} className="text-xs">
+                                            {user.isOrganizer ? 'Organizer' : 'Attendee'}
+                                        </Badge>
+                                    </td>
+                                    <td className="px-4 py-3 hidden md:table-cell text-muted-foreground truncate max-w-[150px]">
+                                        {user.organizer?.name || '-'}
+                                    </td>
+                                    <td className="px-4 py-3 hidden lg:table-cell text-muted-foreground text-xs">
+                                        {formatDate(user.createdAt)}
+                                    </td>
+                                </tr>
+                            ))}
+                        </tbody>
                     </>
                 )}
-            </CardContent>
+            </PaginatedTable>
         </Card>
     );
 }
@@ -812,39 +800,23 @@ function OrganizersTable() {
     return (
         <Card className="border-border/60">
             <CardHeader className="pb-3">
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                    <CardTitle className="text-lg flex items-center gap-2">
-                        <Building2 className="h-5 w-5 text-purple-500" />
-                        Organizers
-                        <Badge variant="secondary" className="ml-2">{pagination.total}</Badge>
-                    </CardTitle>
-                    <div className="flex gap-2 flex-wrap">
-                        <div className="relative flex-1 sm:flex-none">
-                            <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                            <Input
-                                placeholder="Search organizers..."
-                                className="pl-8 h-9 w-full sm:w-[200px]"
-                                value={search}
-                                onChange={(e) => handleSearch(e.target.value)}
-                            />
-                        </div>
-                        <select
-                            className="h-9 px-3 rounded-md border bg-background text-sm"
-                            value={filter}
-                            onChange={(e) => {
-                                const value = e.target.value as typeof filter;
-                                setFilter(value);
-                                fetchOrganizers({ offset: 0, type: value });
-                            }}
-                        >
-                            <option value="all">All Types</option>
-                            <option value="individual">Individual</option>
-                            <option value="organization">Organization</option>
-                            <option value="charity">Charity</option>
-                            <option value="heightspr">HeightsPR</option>
-                        </select>
-                    </div>
-                </div>
+                <TableToolbar table="organizers" total={pagination.total} search={search} onSearch={handleSearch}>
+                    <select
+                        className="h-9 px-3 rounded-md border bg-background text-sm"
+                        value={filter}
+                        onChange={(e) => {
+                            const value = e.target.value as typeof filter;
+                            setFilter(value);
+                            fetchOrganizers({ offset: 0, type: value });
+                        }}
+                    >
+                        <option value="all">All Types</option>
+                        <option value="individual">Individual</option>
+                        <option value="organization">Organization</option>
+                        <option value="charity">Charity</option>
+                        <option value="heightspr">HeightsPR</option>
+                    </select>
+                </TableToolbar>
                 {grantSuccess && (
                     <p className="text-sm text-emerald-600 mt-3">{grantSuccess}</p>
                 )}
@@ -852,118 +824,108 @@ function OrganizersTable() {
                     <p className="text-sm text-destructive mt-3">{studentRateError}</p>
                 )}
             </CardHeader>
-            <CardContent className="px-0">
-                {isLoading ? (
-                    <div className="h-40 flex items-center justify-center">
-                        <div className="h-8 w-8 rounded-full border-4 border-primary/30 border-t-primary animate-spin" />
-                    </div>
-                ) : (
+            <PaginatedTable
+                isLoading={isLoading}
+                pagination={pagination}
+                onPageChange={offset => fetchOrganizers({ offset })}
+            >
+                {() => (
                     <>
-                        <div className="overflow-x-auto">
-                            <table className="w-full text-sm">
-                                <thead>
-                                    <tr className="border-b border-border/60 bg-muted/30">
-                                        <th className="px-4 py-3 text-left font-medium text-muted-foreground">Name</th>
-                                        <th className="px-4 py-3 text-left font-medium text-muted-foreground">Type</th>
-                                        <th className="px-4 py-3 text-center font-medium text-muted-foreground hidden sm:table-cell">Events</th>
-                                        <th className="px-4 py-3 text-center font-medium text-muted-foreground hidden sm:table-cell">Orders</th>
-                                        <th className="px-4 py-3 text-center font-medium text-muted-foreground hidden md:table-cell">Tickets Sold</th>
-                                        <th className="px-4 py-3 text-center font-medium text-muted-foreground hidden md:table-cell">Credits</th>
-                                        <th className="px-4 py-3 text-left font-medium text-muted-foreground hidden lg:table-cell">Location</th>
-                                        <th className="px-4 py-3 text-right font-medium text-muted-foreground">Actions</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {organizers.map((org) => (
-                                        <tr key={org.id} className="border-b border-border/40 hover:bg-muted/20 transition-colors">
-                                            <td className="px-4 py-3">
-                                                <p className="font-medium truncate max-w-[120px] sm:max-w-[180px]">{org.name}</p>
-                                            </td>
-                                            <td className="px-4 py-3">
-                                                <div className="flex flex-wrap items-center gap-1.5">
-                                                    <Badge
-                                                        variant="secondary"
-                                                        className={`text-xs ${org.referralTag
-                                                            ? 'bg-sky-500/10 text-sky-700'
-                                                            : org.organizerType === 'charity'
-                                                            ? 'bg-emerald-500/10 text-emerald-600'
-                                                            : org.organizerType === 'organization'
-                                                                ? 'bg-purple-500/10 text-purple-600'
-                                                                : ''
-                                                            }`}
-                                                    >
-                                                        {getOrganizerTypeLabel(org)}
-                                                        {!org.referralTag && org.isCharityVerified && ' ✓'}
-                                                    </Badge>
-                                                    {org.isStudentRateEnabled && (
-                                                        <Badge
-                                                            variant="secondary"
-                                                            className="text-xs bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/20"
-                                                        >
-                                                            Student rate
-                                                        </Badge>
-                                                    )}
-                                                </div>
-                                            </td>
-                                            <td className="px-4 py-3 text-center hidden sm:table-cell">
-                                                <span className="font-medium">{org.eventsCount}</span>
-                                            </td>
-                                            <td className="px-4 py-3 text-center hidden sm:table-cell">
-                                                <span className="font-medium">{org.ordersCount}</span>
-                                            </td>
-                                            <td className="px-4 py-3 text-center hidden md:table-cell">
-                                                <span className="font-medium">{org.ticketsSold}</span>
-                                            </td>
-                                            <td className="px-4 py-3 text-center hidden md:table-cell">
-                                                <span className="font-medium">{org.creditBalance.toLocaleString()}</span>
-                                            </td>
-                                            <td className="px-4 py-3 hidden lg:table-cell text-muted-foreground text-xs">
-                                                {[org.city, org.country].filter(Boolean).join(', ') || '-'}
-                                            </td>
-                                            <td className="px-4 py-3 text-right">
-                                                <div className="flex flex-wrap justify-end gap-2">
-                                                    <Button
-                                                        variant="outline"
-                                                        size="sm"
-                                                        className="h-8 px-2 sm:px-3"
-                                                        onClick={() => updateStudentRate(org)}
-                                                        disabled={updatingStudentRateIds.has(org.id)}
-                                                        aria-label={`${org.isStudentRateEnabled ? 'Revoke' : 'Enable'} student rate for ${org.name}`}
-                                                    >
-                                                        {updatingStudentRateIds.has(org.id)
-                                                            ? org.isStudentRateEnabled
-                                                                ? 'Revoking student rate...'
-                                                                : 'Enabling student rate...'
-                                                            : org.isStudentRateEnabled
-                                                                ? 'Revoke student rate'
-                                                                : 'Enable student rate'}
-                                                    </Button>
-                                                    <Button
-                                                        variant="outline"
-                                                        size="sm"
-                                                        className="h-8 px-2 sm:px-3"
-                                                        onClick={() => openGrantDialog(org)}
-                                                        aria-label={`Add credits to ${org.name}`}
-                                                    >
-                                                        <CirclePlus className="h-3.5 w-3.5 sm:mr-1.5" />
-                                                        <span className="hidden sm:inline">Add Credits</span>
-                                                    </Button>
-                                                </div>
-                                            </td>
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
-                        </div>
-                        <Pagination
-                            offset={pagination.offset}
-                            limit={pagination.limit}
-                            total={pagination.total}
-                            onPageChange={(offset) => fetchOrganizers({ offset })}
-                        />
+                        <thead>
+                            <tr className="border-b border-border/60 bg-muted/30">
+                                <th className="px-4 py-3 text-left font-medium text-muted-foreground">Name</th>
+                                <th className="px-4 py-3 text-left font-medium text-muted-foreground">Type</th>
+                                <th className="px-4 py-3 text-center font-medium text-muted-foreground hidden sm:table-cell">Events</th>
+                                <th className="px-4 py-3 text-center font-medium text-muted-foreground hidden sm:table-cell">Orders</th>
+                                <th className="px-4 py-3 text-center font-medium text-muted-foreground hidden md:table-cell">Tickets Sold</th>
+                                <th className="px-4 py-3 text-center font-medium text-muted-foreground hidden md:table-cell">Credits</th>
+                                <th className="px-4 py-3 text-left font-medium text-muted-foreground hidden lg:table-cell">Location</th>
+                                <th className="px-4 py-3 text-right font-medium text-muted-foreground">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {organizers.map((org) => (
+                                <tr key={org.id} className="border-b border-border/40 hover:bg-muted/20 transition-colors">
+                                    <td className="px-4 py-3">
+                                        <p className="font-medium truncate max-w-[120px] sm:max-w-[180px]">{org.name}</p>
+                                    </td>
+                                    <td className="px-4 py-3">
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                            <Badge
+                                                variant="secondary"
+                                                className={`text-xs ${org.referralTag
+                                                    ? 'bg-sky-500/10 text-sky-700'
+                                                    : org.organizerType === 'charity'
+                                                    ? 'bg-emerald-500/10 text-emerald-600'
+                                                    : org.organizerType === 'organization'
+                                                        ? 'bg-purple-500/10 text-purple-600'
+                                                        : ''
+                                                    }`}
+                                            >
+                                                {getOrganizerTypeLabel(org)}
+                                                {!org.referralTag && org.isCharityVerified && ' ✓'}
+                                            </Badge>
+                                            {org.isStudentRateEnabled && (
+                                                <Badge
+                                                    variant="secondary"
+                                                    className="text-xs bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/20"
+                                                >
+                                                    Student rate
+                                                </Badge>
+                                            )}
+                                        </div>
+                                    </td>
+                                    <td className="px-4 py-3 text-center hidden sm:table-cell">
+                                        <span className="font-medium">{org.eventsCount}</span>
+                                    </td>
+                                    <td className="px-4 py-3 text-center hidden sm:table-cell">
+                                        <span className="font-medium">{org.ordersCount}</span>
+                                    </td>
+                                    <td className="px-4 py-3 text-center hidden md:table-cell">
+                                        <span className="font-medium">{org.ticketsSold}</span>
+                                    </td>
+                                    <td className="px-4 py-3 text-center hidden md:table-cell">
+                                        <span className="font-medium">{org.creditBalance.toLocaleString()}</span>
+                                    </td>
+                                    <td className="px-4 py-3 hidden lg:table-cell text-muted-foreground text-xs">
+                                        {[org.city, org.country].filter(Boolean).join(', ') || '-'}
+                                    </td>
+                                    <td className="px-4 py-3 text-right">
+                                        <div className="flex flex-wrap justify-end gap-2">
+                                            <Button
+                                                variant="outline"
+                                                size="sm"
+                                                className="h-8 px-2 sm:px-3"
+                                                onClick={() => updateStudentRate(org)}
+                                                disabled={updatingStudentRateIds.has(org.id)}
+                                                aria-label={`${org.isStudentRateEnabled ? 'Revoke' : 'Enable'} student rate for ${org.name}`}
+                                            >
+                                                {updatingStudentRateIds.has(org.id)
+                                                    ? org.isStudentRateEnabled
+                                                        ? 'Revoking student rate...'
+                                                        : 'Enabling student rate...'
+                                                    : org.isStudentRateEnabled
+                                                        ? 'Revoke student rate'
+                                                        : 'Enable student rate'}
+                                            </Button>
+                                            <Button
+                                                variant="outline"
+                                                size="sm"
+                                                className="h-8 px-2 sm:px-3"
+                                                onClick={() => openGrantDialog(org)}
+                                                aria-label={`Add credits to ${org.name}`}
+                                            >
+                                                <CirclePlus className="h-3.5 w-3.5 sm:mr-1.5" />
+                                                <span className="hidden sm:inline">Add Credits</span>
+                                            </Button>
+                                        </div>
+                                    </td>
+                                </tr>
+                            ))}
+                        </tbody>
                     </>
                 )}
-            </CardContent>
+            </PaginatedTable>
             <Dialog open={isGrantDialogOpen} onOpenChange={setIsGrantDialogOpen}>
                 <DialogContent>
                     <DialogHeader>
@@ -1081,15 +1043,18 @@ function EventsTable() {
         fetchEvents({ offset: 0, status: value });
     };
 
-    const groupedEvents = useMemo(
-        () => SALES_STATE_ORDER
-            .map((state) => ({
-                state,
-                events: events.filter((event) => event.salesState === state),
-            }))
-            .filter((group) => group.events.length > 0),
-        [events]
-    );
+    const groupedEvents = useMemo(() => {
+        const groups = new Map<SalesState, AdminEvent[]>();
+        for (const event of events) {
+            const group = groups.get(event.salesState);
+            if (group) group.push(event);
+            else groups.set(event.salesState, [event]);
+        }
+        return SALES_STATE_ORDER.flatMap(state => {
+            const events = groups.get(state);
+            return events ? [{ state, events }] : [];
+        });
+    }, [events]);
 
     const statusFilters: { value: AdminEvent['status'] | 'all'; label: string }[] = [
         { value: 'all', label: 'All' },
@@ -1145,7 +1110,7 @@ function EventsTable() {
                         <td className="px-2 py-3 sm:px-4">
                             <Badge variant="secondary" className={`gap-1.5 whitespace-nowrap border text-xs ${meta.badge}`}>
                                 <StateIcon className="h-3.5 w-3.5" />
-                                <span className="sm:hidden">{getCompactSalesStateLabel(event.salesState)}</span>
+                                <span className="sm:hidden">{meta.compactLabel ?? meta.label}</span>
                                 <span className="hidden sm:inline">{meta.label}</span>
                             </Badge>
                         </td>
@@ -1245,109 +1210,138 @@ function EventsTable() {
     return (
         <Card className="border-border/60">
             <CardHeader className="pb-3">
-                <div className="flex flex-col gap-3 xl:flex-row xl:items-start xl:justify-between">
-                    <CardTitle className="text-lg flex items-center gap-2">
-                        <Calendar className="h-5 w-5 text-amber-500" />
-                        Events
-                        <Badge variant="secondary" className="ml-2">{pagination.total}</Badge>
-                    </CardTitle>
-                    <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center xl:justify-end">
-                        <div className="relative min-w-[220px] flex-1 sm:flex-none">
-                            <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                            <Input
-                                placeholder="Search events..."
-                                className="h-9 w-full pl-8 sm:w-[240px]"
-                                value={search}
-                                onChange={(e) => handleSearch(e.target.value)}
-                            />
-                        </div>
-                        <div className="flex flex-wrap gap-1 rounded-lg border border-border/60 bg-muted/40 p-1">
-                            {statusFilters.map((option) => (
-                                <Button
-                                    key={option.value}
-                                    variant={statusFilter === option.value ? 'default' : 'ghost'}
-                                    size="sm"
-                                    className="h-7 px-2.5 text-xs"
-                                    onClick={() => handleStatusFilterChange(option.value)}
-                                >
-                                    {option.label}
-                                </Button>
-                            ))}
-                        </div>
+                <TableToolbar table="events" total={pagination.total} search={search} onSearch={handleSearch}>
+                    <div className="flex flex-wrap gap-1 rounded-lg border border-border/60 bg-muted/40 p-1">
+                        {statusFilters.map((option) => (
+                            <Button
+                                key={option.value}
+                                variant={statusFilter === option.value ? 'default' : 'ghost'}
+                                size="sm"
+                                className="h-7 px-2.5 text-xs"
+                                onClick={() => handleStatusFilterChange(option.value)}
+                            >
+                                {option.label}
+                            </Button>
+                        ))}
                     </div>
-                </div>
+                </TableToolbar>
             </CardHeader>
-            <CardContent className="px-0">
-                {isLoading ? (
-                    <div className="h-40 flex items-center justify-center">
-                        <div className="h-8 w-8 rounded-full border-4 border-primary/30 border-t-primary animate-spin" />
-                    </div>
-                ) : (
+            <PaginatedTable
+                isLoading={isLoading}
+                pagination={pagination}
+                onPageChange={offset => fetchEvents({ offset })}
+            >
+                {() => (
                     <>
-                        <div className="overflow-x-auto">
-                            <table className="w-full text-sm">
-                                <thead>
-                                    <tr className="border-b border-border/60 bg-muted/30">
-                                        <th className="w-8 px-2 py-3 text-left font-medium text-muted-foreground sm:px-4"></th>
-                                        <th className="px-2 py-3 text-left font-medium text-muted-foreground sm:px-4">Event</th>
-                                        <th className="px-2 py-3 text-left font-medium text-muted-foreground sm:px-4">State</th>
-                                        <th className="hidden px-3 py-3 text-left font-medium text-muted-foreground sm:table-cell sm:px-4">Visibility</th>
-                                        <th className="hidden px-3 py-3 text-left font-medium text-muted-foreground md:table-cell sm:px-4">Organiser</th>
-                                        <th className="hidden px-3 py-3 text-center font-medium text-muted-foreground md:table-cell sm:px-4">Tickets</th>
-                                        <th className="hidden px-3 py-3 text-center font-medium text-muted-foreground lg:table-cell sm:px-4">Orders</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {groupedEvents.length === 0 ? (
-                                        <tr>
-                                            <td colSpan={7} className="px-4 py-10 text-center text-sm text-muted-foreground">
-                                                No events match this view.
-                                            </td>
-                                        </tr>
-                                    ) : (
-                                        groupedEvents.map((group) => {
-                                            const meta = SALES_STATE_META[group.state];
-                                            return (
-                                                <Fragment key={group.state}>
-                                                    <tr className="border-y border-border/60 bg-muted/40">
-                                                        <td colSpan={7} className="px-4 py-2">
-                                                            <div className="flex items-center justify-between gap-3">
-                                                                <div className="flex items-center gap-2">
-                                                                    <span className={`h-2 w-2 rounded-full ${meta.dot}`} />
-                                                                    <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                                                                        {meta.label}
-                                                                    </span>
-                                                                </div>
-                                                                <span className="text-xs text-muted-foreground">
-                                                                    {group.events.length.toLocaleString()}
-                                                                </span>
-                                                            </div>
-                                                        </td>
-                                                    </tr>
-                                                    {renderEventRows(group.events)}
-                                                </Fragment>
-                                            );
-                                        })
-                                    )}
-                                </tbody>
-                            </table>
-                        </div>
-                        <Pagination
-                            offset={pagination.offset}
-                            limit={pagination.limit}
-                            total={pagination.total}
-                            onPageChange={(offset) => fetchEvents({ offset })}
-                        />
+                        <thead>
+                            <tr className="border-b border-border/60 bg-muted/30">
+                                <th className="w-8 px-2 py-3 text-left font-medium text-muted-foreground sm:px-4"></th>
+                                <th className="px-2 py-3 text-left font-medium text-muted-foreground sm:px-4">Event</th>
+                                <th className="px-2 py-3 text-left font-medium text-muted-foreground sm:px-4">State</th>
+                                <th className="hidden px-3 py-3 text-left font-medium text-muted-foreground sm:table-cell sm:px-4">Visibility</th>
+                                <th className="hidden px-3 py-3 text-left font-medium text-muted-foreground md:table-cell sm:px-4">Organiser</th>
+                                <th className="hidden px-3 py-3 text-center font-medium text-muted-foreground md:table-cell sm:px-4">Tickets</th>
+                                <th className="hidden px-3 py-3 text-center font-medium text-muted-foreground lg:table-cell sm:px-4">Orders</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {groupedEvents.length === 0 ? (
+                                <tr>
+                                    <td colSpan={7} className="px-4 py-10 text-center text-sm text-muted-foreground">
+                                        No events match this view.
+                                    </td>
+                                </tr>
+                            ) : (
+                                groupedEvents.map((group) => {
+                                    const meta = SALES_STATE_META[group.state];
+                                    return (
+                                        <Fragment key={group.state}>
+                                            <tr className="border-y border-border/60 bg-muted/40">
+                                                <td colSpan={7} className="px-4 py-2">
+                                                    <div className="flex items-center justify-between gap-3">
+                                                        <div className="flex items-center gap-2">
+                                                            <span className={`h-2 w-2 rounded-full ${meta.dot}`} />
+                                                            <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                                                                {meta.label}
+                                                            </span>
+                                                        </div>
+                                                        <span className="text-xs text-muted-foreground">
+                                                            {group.events.length.toLocaleString()}
+                                                        </span>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                            {renderEventRows(group.events)}
+                                        </Fragment>
+                                    );
+                                })
+                            )}
+                        </tbody>
                     </>
                 )}
-            </CardContent>
+            </PaginatedTable>
         </Card>
     );
 }
 
-// =====================
-// Main Admin Dashboard
-// =====================
+function RecentActivity({ kind, items }: { kind: 'event' | 'user'; items: ActivityItem[] }) {
+    const isEvent = kind === 'event';
+    const Icon = isEvent ? CalendarPlus : UserPlus;
+    return (
+        <motion.div
+            initial={{ opacity: 0, x: isEvent ? -20 : 20 }}
+            animate={{ opacity: 1, x: 0 }}
+            transition={{ duration: 0.4, delay: isEvent ? 0.3 : 0.4 }}
+        >
+            <Card className="border-border/60 h-full">
+                <CardHeader className="flex flex-row items-center justify-between pb-4">
+                    <div className="flex items-center gap-3">
+                        <div className={isEvent
+                            ? 'h-9 w-9 rounded-lg bg-gradient-to-br from-purple-500 to-violet-500 flex items-center justify-center shadow-md'
+                            : 'h-9 w-9 rounded-lg bg-gradient-to-br from-[var(--brand-teal)] to-[var(--brand-cyan)] flex items-center justify-center shadow-md'}>
+                            <Icon className="h-4 w-4 text-white" />
+                        </div>
+                        <div>
+                            <CardTitle className="text-lg">{isEvent ? 'New Events' : 'New Users'}</CardTitle>
+                            <p className="text-xs text-muted-foreground">{isEvent ? 'Recently created' : 'Recently signed up'}</p>
+                        </div>
+                    </div>
+                    <Badge variant="secondary" className={isEvent
+                        ? 'bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-500/20'
+                        : 'bg-[var(--brand-mint)]/20 text-[var(--brand-teal)] border-[var(--brand-teal)]/20'}>
+                        {items.length} recent
+                    </Badge>
+                </CardHeader>
+                <CardContent className="space-y-2">
+                    {items.length === 0 ? (
+                        <p className="text-sm text-muted-foreground py-4 text-center">No new {isEvent ? 'events' : 'users'} recently.</p>
+                    ) : (
+                        items.map((item) => (
+                            <div
+                                key={`${kind}-${item.id}`}
+                                className="flex items-center justify-between gap-3 rounded-lg border border-border/40 bg-background/50 p-3 hover:bg-muted/50 transition-colors"
+                            >
+                                <div className="flex items-center gap-3 min-w-0">
+                                    <div className={isEvent
+                                        ? 'h-8 w-8 rounded-full bg-gradient-to-br from-purple-500/20 to-violet-500/20 flex items-center justify-center flex-shrink-0'
+                                        : 'h-8 w-8 rounded-full bg-gradient-to-br from-[var(--brand-mint)]/30 to-[var(--brand-cyan)]/30 flex items-center justify-center flex-shrink-0'}>
+                                        <Icon className={isEvent
+                                            ? 'h-4 w-4 text-purple-500'
+                                            : 'h-4 w-4 text-[var(--brand-teal)]'} />
+                                    </div>
+                                    <p className="text-sm font-medium truncate">{item.label}</p>
+                                </div>
+                                <span className="text-xs text-muted-foreground whitespace-nowrap">
+                                    {formatRelativeTime(item.createdAt)}
+                                </span>
+                            </div>
+                        ))
+                    )}
+                </CardContent>
+            </Card>
+        </motion.div>
+    );
+}
 
 export default function AdminDashboardPage() {
     const [overview, setOverview] = useState<AdminOverviewResponse | null>(null);
@@ -1459,17 +1453,13 @@ export default function AdminDashboardPage() {
         void fetchCharities();
         void fetchSweeperAudit();
 
-        const refresh = () => {
-            if (document.visibilityState !== 'visible') return;
+        const unsubscribe = subscribeToVisibleReportRefresh(() => {
             void fetchOverview(false);
-        };
-        const intervalId = window.setInterval(refresh, REPORT_REFRESH_INTERVAL_MS);
-        document.addEventListener('visibilitychange', refresh);
+        });
 
         return () => {
             cancelled = true;
-            window.clearInterval(intervalId);
-            document.removeEventListener('visibilitychange', refresh);
+            unsubscribe();
         };
     }, []);
 
@@ -1496,17 +1486,13 @@ export default function AdminDashboardPage() {
 
         void fetchTimeSeries();
 
-        const refresh = () => {
-            if (document.visibilityState !== 'visible' || activeTab !== 'overview') return;
-            void fetchTimeSeries(false);
-        };
-        const intervalId = window.setInterval(refresh, REPORT_REFRESH_INTERVAL_MS);
-        document.addEventListener('visibilitychange', refresh);
+        const unsubscribe = subscribeToVisibleReportRefresh(() => {
+            if (activeTab === 'overview') void fetchTimeSeries(false);
+        });
 
         return () => {
             cancelled = true;
-            window.clearInterval(intervalId);
-            document.removeEventListener('visibilitychange', refresh);
+            unsubscribe();
         };
     }, [activeTab, timeSeriesPeriod]);
 
@@ -1722,22 +1708,17 @@ export default function AdminDashboardPage() {
                 {/* Tabs Navigation */}
                 <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-5 sm:space-y-6">
                     <TabsList className="grid h-auto w-full grid-cols-4 p-1 sm:w-auto sm:inline-flex">
-                        <TabsTrigger value="overview" className="min-h-9 gap-2 px-2">
-                            <TrendingUp className="hidden h-4 w-4 sm:block" />
-                            Overview
-                        </TabsTrigger>
-                        <TabsTrigger value="users" className="min-h-9 gap-2 px-2">
-                            <Users className="hidden h-4 w-4 sm:block" />
-                            Users
-                        </TabsTrigger>
-                        <TabsTrigger value="organizers" className="min-h-9 gap-2 px-2">
-                            <Building2 className="hidden h-4 w-4 sm:block" />
-                            Orgs
-                        </TabsTrigger>
-                        <TabsTrigger value="events" className="min-h-9 gap-2 px-2">
-                            <Calendar className="hidden h-4 w-4 sm:block" />
-                            Events
-                        </TabsTrigger>
+                        {[
+                            { value: 'overview', label: 'Overview', icon: TrendingUp },
+                            { value: 'users', label: 'Users', icon: Users },
+                            { value: 'organizers', label: 'Orgs', icon: Building2 },
+                            { value: 'events', label: 'Events', icon: Calendar },
+                        ].map(({ value, label, icon: Icon }) => (
+                            <TabsTrigger key={value} value={value} className="min-h-9 gap-2 px-2">
+                                <Icon className="hidden h-4 w-4 sm:block" />
+                                {label}
+                            </TabsTrigger>
+                        ))}
                     </TabsList>
 
                     {/* Overview Tab */}
@@ -1846,7 +1827,7 @@ export default function AdminDashboardPage() {
                                                     </div>
                                                     <Badge variant="secondary" className="gap-1 font-medium text-muted-foreground">
                                                         <TrendingUp className="h-3 w-3" />
-                                                        +{compactNumber(stat.windowValue)} - {windowDays}d
+                                                        +{compactNumber.format(stat.windowValue)} - {windowDays}d
                                                     </Badge>
                                                 </div>
                                             </CardContent>
@@ -1963,97 +1944,8 @@ export default function AdminDashboardPage() {
 
                         {/* Activity Sections */}
                         <div className="grid gap-6 lg:grid-cols-2">
-                            {/* New Events */}
-                            <motion.div
-                                initial={{ opacity: 0, x: -20 }}
-                                animate={{ opacity: 1, x: 0 }}
-                                transition={{ duration: 0.4, delay: 0.3 }}
-                            >
-                                <Card className="border-border/60 h-full">
-                                    <CardHeader className="flex flex-row items-center justify-between pb-4">
-                                        <div className="flex items-center gap-3">
-                                            <div className="h-9 w-9 rounded-lg bg-gradient-to-br from-purple-500 to-violet-500 flex items-center justify-center shadow-md">
-                                                <CalendarPlus className="h-4 w-4 text-white" />
-                                            </div>
-                                            <div>
-                                                <CardTitle className="text-lg">New Events</CardTitle>
-                                                <p className="text-xs text-muted-foreground">Recently created</p>
-                                            </div>
-                                        </div>
-                                        <Badge variant="secondary" className="bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-500/20">
-                                            {eventActivity.length} recent
-                                        </Badge>
-                                    </CardHeader>
-                                    <CardContent className="space-y-2">
-                                        {eventActivity.length === 0 ? (
-                                            <p className="text-sm text-muted-foreground py-4 text-center">No new events recently.</p>
-                                        ) : (
-                                            eventActivity.map((item) => (
-                                                <div
-                                                    key={`event-${item.id}`}
-                                                    className="flex items-center justify-between gap-3 rounded-lg border border-border/40 bg-background/50 p-3 hover:bg-muted/50 transition-colors"
-                                                >
-                                                    <div className="flex items-center gap-3 min-w-0">
-                                                        <div className="h-8 w-8 rounded-full bg-gradient-to-br from-purple-500/20 to-violet-500/20 flex items-center justify-center flex-shrink-0">
-                                                            <CalendarPlus className="h-4 w-4 text-purple-500" />
-                                                        </div>
-                                                        <p className="text-sm font-medium truncate">{item.label}</p>
-                                                    </div>
-                                                    <span className="text-xs text-muted-foreground whitespace-nowrap">
-                                                        {formatRelativeTime(item.createdAt)}
-                                                    </span>
-                                                </div>
-                                            ))
-                                        )}
-                                    </CardContent>
-                                </Card>
-                            </motion.div>
-
-                            {/* New Users */}
-                            <motion.div
-                                initial={{ opacity: 0, x: 20 }}
-                                animate={{ opacity: 1, x: 0 }}
-                                transition={{ duration: 0.4, delay: 0.4 }}
-                            >
-                                <Card className="border-border/60 h-full">
-                                    <CardHeader className="flex flex-row items-center justify-between pb-4">
-                                        <div className="flex items-center gap-3">
-                                            <div className="h-9 w-9 rounded-lg bg-gradient-to-br from-[var(--brand-teal)] to-[var(--brand-cyan)] flex items-center justify-center shadow-md">
-                                                <UserPlus className="h-4 w-4 text-white" />
-                                            </div>
-                                            <div>
-                                                <CardTitle className="text-lg">New Users</CardTitle>
-                                                <p className="text-xs text-muted-foreground">Recently signed up</p>
-                                            </div>
-                                        </div>
-                                        <Badge variant="secondary" className="bg-[var(--brand-mint)]/20 text-[var(--brand-teal)] border-[var(--brand-teal)]/20">
-                                            {userActivity.length} recent
-                                        </Badge>
-                                    </CardHeader>
-                                    <CardContent className="space-y-2">
-                                        {userActivity.length === 0 ? (
-                                            <p className="text-sm text-muted-foreground py-4 text-center">No new users recently.</p>
-                                        ) : (
-                                            userActivity.map((item) => (
-                                                <div
-                                                    key={`user-${item.id}`}
-                                                    className="flex items-center justify-between gap-3 rounded-lg border border-border/40 bg-background/50 p-3 hover:bg-muted/50 transition-colors"
-                                                >
-                                                    <div className="flex items-center gap-3 min-w-0">
-                                                        <div className="h-8 w-8 rounded-full bg-gradient-to-br from-[var(--brand-mint)]/30 to-[var(--brand-cyan)]/30 flex items-center justify-center flex-shrink-0">
-                                                            <UserPlus className="h-4 w-4 text-[var(--brand-teal)]" />
-                                                        </div>
-                                                        <p className="text-sm font-medium truncate">{item.label}</p>
-                                                    </div>
-                                                    <span className="text-xs text-muted-foreground whitespace-nowrap">
-                                                        {formatRelativeTime(item.createdAt)}
-                                                    </span>
-                                                </div>
-                                            ))
-                                        )}
-                                    </CardContent>
-                                </Card>
-                            </motion.div>
+                            <RecentActivity kind="event" items={eventActivity} />
+                            <RecentActivity kind="user" items={userActivity} />
                         </div>
 
                         {/* Charity Signups */}

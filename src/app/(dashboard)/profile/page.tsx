@@ -26,7 +26,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useAuth } from '@/context/auth-context';
 import { useOrganizers } from '@/context/organizer-context';
 import { useOrganizerEvents, type DashboardEvent } from '@/hooks/useOrganizerEvents';
-import { getSafeTimeZone } from '@/lib/timezone';
+import { createEventDateFormatter } from '@/lib/timezone';
 import { uploadAvatar, fileToDataUrl } from '@/lib/upload-api';
 import { getFavoriteEvents, type FavoriteEvent } from '@/lib/favorites-api';
 import { getFollowedOrganizers, type FollowedOrganizer } from '@/lib/follows-api';
@@ -41,11 +41,24 @@ type ProfileEventCard = {
     image?: string | null;
 };
 
+const profileDate = createEventDateFormatter({ day: 'numeric', month: 'long', year: 'numeric' });
+
+function formatEvent(event: DashboardEvent | FavoriteEvent): ProfileEventCard {
+    const start = event.startDatetime ? new Date(event.startDatetime) : null;
+    return {
+        id: event.id,
+        slug: event.slug ?? undefined,
+        title: event.title ?? 'Untitled Event',
+        date: !start ? 'TBD' : Number.isNaN(start.getTime()) ? 'Invalid Date' : profileDate(event.timezone).format(start),
+        image: event.bannerImageUrl,
+    };
+}
+
 export default function ProfilePage() {
     const router = useRouter();
     const { user, memberships, refresh: refreshAuth } = useAuth();
     const { activeOrganizerId, setActiveOrganizerId, organizers } = useOrganizers();
-    const { getByStatus, counts } = useOrganizerEvents(activeOrganizerId);
+    const { events } = useOrganizerEvents(activeOrganizerId);
     const [activeTab, setActiveTab] = useState('upcoming');
     const [pendingNavigation, setPendingNavigation] = useState<string | null>(null);
 
@@ -169,37 +182,9 @@ export default function ProfilePage() {
         }
     };
 
-    // Map events for display
-    const formatEvent = (event: DashboardEvent): ProfileEventCard => ({
-        id: event.id,
-        slug: event.slug ?? undefined,
-        title: event.title ?? 'Untitled Event',
-        date: event.startDatetime ? new Date(event.startDatetime).toLocaleDateString('en-GB', {
-            day: 'numeric',
-            month: 'long',
-            year: 'numeric',
-            timeZone: getSafeTimeZone(event.timezone),
-        }) : 'TBD',
-        image: event.bannerImageUrl
-    });
-
-    // Format saved events
-    const formatSavedEvent = (event: FavoriteEvent): ProfileEventCard => ({
-        id: event.id,
-        slug: event.slug ?? undefined,
-        title: event.title ?? 'Untitled Event',
-        date: event.startDatetime ? new Date(event.startDatetime).toLocaleDateString('en-GB', {
-            day: 'numeric',
-            month: 'long',
-            year: 'numeric',
-            timeZone: getSafeTimeZone(event.timezone),
-        }) : 'TBD',
-        image: event.bannerImageUrl
-    });
-
-    const upcomingEvents = getByStatus('active').map(formatEvent);
-    const pastEvents = getByStatus('past').map(formatEvent);
-    const savedEventCards = savedEvents.map(formatSavedEvent);
+    const upcomingEvents = events.filter(event => event.displayStatus === 'active').map(formatEvent);
+    const pastEvents = events.filter(event => event.displayStatus === 'past').map(formatEvent);
+    const savedEventCards = savedEvents.map(formatEvent);
     return (
         <div className="relative min-h-screen bg-background -mt-[var(--nav-safe-offset)] overflow-hidden">
             {/* Background Orbs */}
@@ -309,7 +294,7 @@ export default function ProfilePage() {
                                             <strong className="text-foreground group-hover:text-primary transition-colors">{memberships.length}</strong> <span className="opacity-80">Teams</span>
                                         </span>
                                         <span className="hover:text-primary transition-colors cursor-pointer group">
-                                            <strong className="text-foreground group-hover:text-primary transition-colors">{counts.all}</strong> <span className="opacity-80">Events</span>
+                                            <strong className="text-foreground group-hover:text-primary transition-colors">{events.length}</strong> <span className="opacity-80">Events</span>
                                         </span>
                                     </div>
                                 </div>

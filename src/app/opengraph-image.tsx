@@ -13,7 +13,7 @@ export const runtime = 'nodejs';
 
 export default async function OpenGraphImage() {
   const brandLogoBuffer = await readFile(
-    path.join(process.cwd(), 'src/assets/images/HTlogocr.png')
+    path.join(process.cwd(), 'public/logos/HTlogocr.png')
   );
   const brandLogo = brandLogoBuffer.buffer.slice(
     brandLogoBuffer.byteOffset,

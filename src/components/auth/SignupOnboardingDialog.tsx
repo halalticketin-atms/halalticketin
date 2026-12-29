@@ -1,6 +1,9 @@
 'use client';
 
-import { useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { AVATAR_ACCEPT } from '@/lib/avatar';
+import { useOrganizerAvatar } from './use-organizer-avatar';
+import { SignupError, slideVariants, StripeSetup } from './OrganizerOnboarding';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import { motion, AnimatePresence } from 'motion/react';
@@ -71,16 +74,12 @@ import {
     validateOrganizerSignupStep,
 } from './organizer-signup-rules';
 import {
-    getOrganizerAvatarError,
     requestOrganizerStripeConnect,
     resendOrganizerVerificationEmail,
     submitOrganizerSignup,
 } from './use-organizer-signup-controller';
 
 const TERMS_VERSION = '2024-12-20';
-const SUPPORT_URL = '/contact';
-const ALLOWED_AVATAR_MIME_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'] as const;
-const AVATAR_ACCEPT = ALLOWED_AVATAR_MIME_TYPES.join(',');
 const PENDING_ORG_AVATAR_KEY = 'halal-ticketin:pending-organizer-avatar';
 
 const CURRENCIES = [
@@ -178,12 +177,6 @@ const initialFormData: FormData = {
     homeCity: '',
 };
 
-const slideVariants = {
-    enter: (direction: number) => ({ x: direction > 0 ? 40 : -40, opacity: 0 }),
-    center: { x: 0, opacity: 1 },
-    exit: (direction: number) => ({ x: direction < 0 ? 40 : -40, opacity: 0 }),
-};
-
 const staggerContainer = {
     hidden: { opacity: 0 },
     show: {
@@ -254,7 +247,7 @@ export function SignupOnboardingDialog({
     const [pendingEmailConfirmation, setPendingEmailConfirmation] = useState(false);
     const [lastUsed, setLastUsed] = useState<LastAuthMethod | null>(null);
     const registerInFlightRef = useRef(false);
-    const emailEditedRef = useRef(false);
+    const [emailEdited, setEmailEdited] = useState(false);
     const lastCheckedEmailRef = useRef<string | null>(null);
     const lastCheckedOrganizerNameRef = useRef<string | null>(null);
     // Track the highest step reached for free navigation between unlocked steps
@@ -266,29 +259,7 @@ export function SignupOnboardingDialog({
         setError({ message, showSupportLink: options?.showSupportLink ?? false });
     };
 
-    const renderErrorMessage = (errorMessage: AuthUiError) => (
-        <>
-            {errorMessage.message}
-            {errorMessage.showSupportLink ? (
-                <>
-                    {' '}
-                    <a
-                        href={SUPPORT_URL}
-                        className="text-(--brand-teal) hover:text-(--brand-cyan) font-medium underline underline-offset-2 transition-colors"
-                    >
-                        Contact support
-                    </a>.
-                </>
-            ) : null}
-        </>
-    );
-
-
-
-    // Avatar upload state
-    const [avatarFile, setAvatarFile] = useState<File | null>(null);
-    const [avatarPreview, setAvatarPreview] = useState<string>('');
-    const avatarInputRef = useRef<HTMLInputElement>(null);
+    const { avatarFile, avatarPreview, avatarInputRef, selectAvatar, removeAvatar } = useOrganizerAvatar(setError);
 
     const router = useRouter();
     const { refresh } = useAuth();
@@ -308,8 +279,8 @@ export function SignupOnboardingDialog({
     const currentStepIndex = steps.findIndex(s => s.id === step);
     const canGoBack = currentStepIndex > 0;
     const isEmailLocked = isInviteFlow
-        || (isAuthenticatedOnboarding && Boolean(prefill?.email) && !emailEditedRef.current);
-    const showSignInEmailHint = isAuthenticatedOnboarding && !isInviteFlow && Boolean(prefill?.email) && !emailEditedRef.current;
+        || (isAuthenticatedOnboarding && Boolean(prefill?.email) && !emailEdited);
+    const showSignInEmailHint = isAuthenticatedOnboarding && !isInviteFlow && Boolean(prefill?.email) && !emailEdited;
     const shouldCollectBuyerDemographics = formData.role === 'buyer';
 
     const updateField = <K extends keyof FormData>(field: K, value: FormData[K]) => {
@@ -373,37 +344,6 @@ export function SignupOnboardingDialog({
             lastCheckedOrganizerNameRef.current = null;
         }
     }, [formData.role]);
-
-    const handleAvatarSelect = (e: ChangeEvent<HTMLInputElement>) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
-
-        const avatarError = getOrganizerAvatarError(file);
-        if (avatarError) {
-            setErrorMessage(avatarError);
-            return;
-        }
-
-        setAvatarFile(file);
-        setError(null);
-
-        // Create preview
-        const reader = new FileReader();
-        reader.onloadend = () => {
-            if (typeof reader.result === 'string') {
-                setAvatarPreview(reader.result);
-            }
-        };
-        reader.readAsDataURL(file);
-    };
-
-    const removeAvatar = () => {
-        setAvatarFile(null);
-        setAvatarPreview('');
-        if (avatarInputRef.current) {
-            avatarInputRef.current.value = '';
-        }
-    };
 
     const goToStep = (stepId: Step, dir = 0) => {
         const targetIndex = steps.findIndex(s => s.id === stepId);
@@ -1364,7 +1304,7 @@ export function SignupOnboardingDialog({
                                                 placeholder="you@example.com"
                                                 value={formData.email}
                                                 onChange={(e) => {
-                                                    emailEditedRef.current = true;
+                                                    setEmailEdited(true);
                                                     updateField('email', e.target.value);
                                                 }}
                                                 disabled={isEmailLocked}
@@ -1454,15 +1394,7 @@ export function SignupOnboardingDialog({
                                         )}
                                     </motion.div>
 
-                                    {error && (
-                                        <motion.p
-                                            initial={{ opacity: 0, y: -10 }}
-                                            animate={{ opacity: 1, y: 0 }}
-                                            className="text-sm text-rose-600 bg-rose-50 dark:bg-rose-950/30 p-4 rounded-xl border border-rose-200 dark:border-rose-800"
-                                        >
-                                            {renderErrorMessage(error)}
-                                        </motion.p>
-                                    )}
+                                    <SignupError error={error} />
 
                                     <div className="flex gap-3 pt-2">
                                         <Button
@@ -1592,15 +1524,7 @@ export function SignupOnboardingDialog({
                                         </div>
                                     </motion.div>
 
-                                    {error && (
-                                        <motion.p
-                                            initial={{ opacity: 0, y: -10 }}
-                                            animate={{ opacity: 1, y: 0 }}
-                                            className="text-sm text-rose-600 bg-rose-50 dark:bg-rose-950/30 p-4 rounded-xl border border-rose-200 dark:border-rose-800"
-                                        >
-                                            {renderErrorMessage(error)}
-                                        </motion.p>
-                                    )}
+                                    <SignupError error={error} />
 
                                     <div className="flex gap-3 pt-2">
                                         <Button
@@ -1656,7 +1580,7 @@ export function SignupOnboardingDialog({
                                                     ref={avatarInputRef}
                                                     type="file"
                                                     accept={AVATAR_ACCEPT}
-                                                    onChange={handleAvatarSelect}
+                                                    onChange={selectAvatar}
                                                     className="hidden"
                                                     id="avatar-upload-org"
                                                 />
@@ -1768,15 +1692,7 @@ export function SignupOnboardingDialog({
                                         </div>
                                     </motion.div>
 
-                                    {error && (
-                                        <motion.p
-                                            initial={{ opacity: 0 }}
-                                            animate={{ opacity: 1 }}
-                                            className="text-sm text-rose-600 bg-rose-50 dark:bg-rose-950/30 p-4 rounded-xl border border-rose-200 dark:border-rose-800"
-                                        >
-                                            {renderErrorMessage(error)}
-                                        </motion.p>
-                                    )}
+                                    <SignupError error={error} fadeOnly />
 
                                     <div className="flex gap-3 pt-2">
                                         <Button variant="outline" onClick={handleBack} disabled={isLoading} className="h-12 px-6 border-2">
@@ -1932,15 +1848,7 @@ export function SignupOnboardingDialog({
                                         </div>
                                     </motion.div>
 
-                                    {error && (
-                                        <motion.p
-                                            initial={{ opacity: 0 }}
-                                            animate={{ opacity: 1 }}
-                                            className="text-sm text-rose-600 bg-rose-50 dark:bg-rose-950/30 p-4 rounded-xl border border-rose-200 dark:border-rose-800"
-                                        >
-                                            {renderErrorMessage(error)}
-                                        </motion.p>
-                                    )}
+                                    <SignupError error={error} fadeOnly />
 
                                     <div className="flex gap-3 pt-2">
                                         <Button variant="outline" onClick={handleBack} disabled={isLoading} className="h-12 px-6 border-2">
@@ -1969,74 +1877,13 @@ export function SignupOnboardingDialog({
                                     transition={{ type: 'spring', stiffness: 300, damping: 30 }}
                                     className="space-y-8"
                                 >
-                                    <div className="text-center">
-                                        <h2 className="text-2xl lg:text-3xl font-display font-bold text-slate-800 dark:text-white">
-                                            Set up payments
-                                        </h2>
-                                    </div>
-
-                                    <motion.div
-                                        initial={{ scale: 0.9, opacity: 0 }}
-                                        animate={{ scale: 1, opacity: 1 }}
-                                        transition={{ delay: 0.2 }}
-                                        className="bg-linear-to-br from-violet-50 via-indigo-50 to-purple-50 dark:from-violet-950/30 dark:via-indigo-950/30 dark:to-purple-950/30 rounded-3xl p-10 text-center relative overflow-hidden"
-                                    >
-                                        <div className="absolute inset-0 bg-[radial-gradient(circle_at_30%_20%,rgba(139,92,246,0.15),transparent_50%)]" />
-                                        <div className="absolute inset-0 bg-[radial-gradient(circle_at_70%_80%,rgba(99,102,241,0.15),transparent_50%)]" />
-                                        <div className="relative">
-                                            <motion.div
-                                                animate={{ y: [0, -5, 0] }}
-                                                transition={{ duration: 2, repeat: Infinity, ease: 'easeInOut' }}
-                                                className="w-20 h-20 mx-auto mb-6 bg-linear-to-r from-violet-500 to-indigo-600 rounded-3xl flex items-center justify-center shadow-2xl shadow-violet-500/30"
-                                            >
-                                                <CreditCard className="h-10 w-10 text-white" />
-                                            </motion.div>
-                                            <h3 className="font-bold text-xl text-slate-800 dark:text-white mb-2">Stripe Connect</h3>
-                                            <p className="text-slate-600 dark:text-slate-400">
-                                                Secure payment processing for your events
-                                            </p>
-                                        </div>
-                                    </motion.div>
-
-                                    {error && (
-                                        <motion.p
-                                            initial={{ opacity: 0, y: -10 }}
-                                            animate={{ opacity: 1, y: 0 }}
-                                            className="text-sm text-rose-600 bg-rose-50 dark:bg-rose-950/30 p-4 rounded-xl border border-rose-200 dark:border-rose-800"
-                                        >
-                                            {renderErrorMessage(error)}
-                                        </motion.p>
-                                    )}
-
-                                    <div className="space-y-3">
-                                        <Button
-                                            onClick={handleStripeConnect}
-                                            disabled={isLoading}
-                                            className="w-full h-14 text-lg font-semibold bg-linear-to-r from-violet-500 to-indigo-600 hover:from-violet-600 hover:to-indigo-700 shadow-xl shadow-violet-500/20"
-                                        >
-                                            {isLoading ? (
-                                                <Loader2 className="h-5 w-5 animate-spin" />
-                                            ) : (
-                                                <>
-                                                    <CreditCard className="mr-2 h-5 w-5" />
-                                                    Connect Stripe Account
-                                                </>
-                                            )}
-                                        </Button>
-
-                                        <Button
-                                            variant="ghost"
-                                            onClick={handleComplete}
-                                            disabled={isLoading}
-                                            className="w-full h-12 text-slate-500 hover:text-slate-700"
-                                        >
-                                            Skip for now, set up later in Settings
-                                        </Button>
-                                    </div>
-
-                                    <p className="text-xs text-center text-slate-500">
-                                        You can publish free events without Stripe. Paid events require payment setup.
-                                    </p>
+                                    <StripeSetup
+                                        signup
+                                        error={error}
+                                        isLoading={isLoading}
+                                        handleStripeConnect={handleStripeConnect}
+                                        handleComplete={handleComplete}
+                                    />
                                 </motion.div>
                             )}
 

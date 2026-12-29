@@ -82,7 +82,8 @@ import {
 } from '@/lib/refunds';
 import { useOrganizerFromParams } from '@/hooks/useOrganizerFromParams';
 import { useOrganizers } from '@/context/organizer-context';
-import { OrderCard, type OrderResponse, type OrderItem, type OrderStatus } from '@/components/orders/OrderCard';
+import { OrderCard, statusBadges, statusLabels, type OrderResponse, type OrderItem, type OrderStatus } from '@/components/orders/OrderCard';
+import { formatCurrency } from '@/lib/format-currency';
 import styles from './OrdersPageClient.module.css';
 import { useAuth } from '@/context/auth-context';
 import { useDashboardSessionSeed } from '@/context/dashboard-session-seed';
@@ -122,8 +123,39 @@ const progressColorMap: Record<string, string> = {
 
 const ATTENDEE_PAGE_SIZE = 500;
 
+function waitForSearchPause(signal: AbortSignal) {
+    return new Promise<void>(resolve => {
+        const timer = setTimeout(resolve, 250);
+        signal.addEventListener('abort', () => {
+            clearTimeout(timer);
+            resolve();
+        }, { once: true });
+    });
+}
+
 // useLayoutEffect on the client, useEffect on the server (avoids the SSR warning).
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+
+function ReportMenu({ trigger, ...content }: React.ComponentProps<typeof DropdownMenuContent> & {
+    trigger: React.ReactElement;
+}) {
+    const triggerRef = useRef<HTMLButtonElement>(null);
+    return (
+        <DropdownMenu modal={false}>
+            <DropdownMenuTrigger asChild ref={triggerRef}>{trigger}</DropdownMenuTrigger>
+            <DropdownMenuContent
+                {...content}
+                onPointerDownOutside={event => {
+                    // During the exit animation the menu still listens for outside clicks.
+                    // Its own trigger already toggled it and must not dismiss it a second time.
+                    if (event.target instanceof Node && triggerRef.current?.contains(event.target)) {
+                        event.preventDefault();
+                    }
+                }}
+            />
+        </DropdownMenu>
+    );
+}
 
 // Custom-question column header. Only when the label actually overflows does it show a
 // hover affordance that reveals the full text in a popover on hover (desktop) or tap (mobile).
@@ -341,6 +373,15 @@ type WaitlistActionPayload = {
 };
 
 const WAITLIST_PAGE_SIZE = 100;
+const EMPTY_WAITLIST: WaitlistResponse = {
+    entries: [], counts: {}, total: 0, limit: WAITLIST_PAGE_SIZE, offset: 0,
+};
+
+const waitlistDate = new Intl.DateTimeFormat('en-GB', { dateStyle: 'long' });
+const formatWaitlistDate = (createdAt: string) => {
+    const date = new Date(createdAt);
+    return Number.isNaN(date.getTime()) ? 'Invalid Date' : waitlistDate.format(date);
+};
 
 const waitlistStatusLabels: Record<WaitlistEntry['status'], string> = {
     waiting: 'Waiting',
@@ -372,26 +413,6 @@ interface AnswerFilterQuestion {
         count: number;
     }>;
 }
-
-const statusBadges: Record<OrderStatus, string> = {
-    completed: 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400',
-    refunded: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400',
-    partially_refunded: 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400',
-};
-
-const statusLabels: Record<OrderStatus, string> = {
-    completed: 'Paid',
-    refunded: 'Refunded',
-    partially_refunded: 'Partial Refund',
-};
-
-const formatCurrency = (amount: number, currency: string) => {
-    try {
-        return new Intl.NumberFormat('en-GB', { style: 'currency', currency }).format(amount);
-    } catch {
-        return `£${amount.toFixed(2)}`;
-    }
-};
 
 const getEffectiveUnitPrice = (item: Pick<OrderItem, 'unitPrice' | 'organizerFee'>) =>
     item.unitPrice + (item.organizerFee ?? 0);
@@ -461,6 +482,11 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
     const initialData = adoptedSeed.data;
     const canSkipInitialReads = initialData !== null && sessionRevision === adoptedSeed.revision;
     const mountedRef = useRef(true);
+    // Each pending request keeps the session revision of the render that started it.
+    const isCurrentSession = useCallback(
+        () => sessionRevision === getAuthSessionRevision() && mountedRef.current,
+        [sessionRevision],
+    );
     useEffect(() => {
         mountedRef.current = true;
         return () => { mountedRef.current = false; };
@@ -468,7 +494,7 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
     const organizerId = useOrganizerFromParams();
     const pathname = usePathname();
     const searchParams = useSearchParams();
-    const initialUrlState = getOrdersPageUrlState(new URLSearchParams(searchParams.toString()));
+    const [initialUrlState] = useState(() => getOrdersPageUrlState(new URLSearchParams(searchParams.toString())));
     const { organizers } = useOrganizers();
     const [orders, setOrders] = useState<OrderResponse[]>(initialData?.orders ?? []);
     const [hasOrdersResult, setHasOrdersResult] = useState(initialData?.orders != null);
@@ -476,22 +502,21 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
     const [attendeeTotal, setAttendeeTotal] = useState(0);
     const [knownAttendeeEvents, setKnownAttendeeEvents] = useState<Array<{ id: string; name: string }>>([]);
     const [searchQuery, setSearchQuery] = useState(initialUrlState.searchQuery);
-    const deferredSearchQuery = useDeferredValue(searchQuery);
     const searchInputRef = useRef<HTMLInputElement>(null);
     const focusingSearchRef = useRef(false);
-    const [openOrdersFilter, setOpenOrdersFilter] = useState<'status' | null>(null);
-    const changeOrdersFilterOpen = (filter: 'status', open: boolean) => {
-        setOpenOrdersFilter(current => open ? filter : current === filter ? null : current);
-    };
-    const preserveSearchFocus = (event: Event) => {
-        if (focusingSearchRef.current || document.activeElement === searchInputRef.current) {
+    const [statusOpen, setStatusOpen] = useState(false);
+    const openMenuSelector = '[data-slot="dropdown-menu-content"][data-state="open"]';
+    const preserveFilterFocus = (event: Event) => {
+        // A menu can finish closing after the user has opened another one.
+        if (focusingSearchRef.current || document.activeElement === searchInputRef.current ||
+            document.querySelector(openMenuSelector)) {
             event.preventDefault();
-            focusingSearchRef.current = false;
         }
+        focusingSearchRef.current = false;
     };
     const handleSearchPointerDown = () => {
-        focusingSearchRef.current = !!openOrdersFilter || !!document.querySelector('[data-slot="dropdown-menu-content"][data-state="open"]');
-        if (openOrdersFilter) setOpenOrdersFilter(null);
+        focusingSearchRef.current = statusOpen || !!document.querySelector(openMenuSelector);
+        if (statusOpen) setStatusOpen(false);
     };
     const [statusFilter, setStatusFilter] = useState<OrderStatusFilter>(initialUrlState.statusFilter);
     const [eventFilter, setEventFilter] = useState<string[]>(initialUrlState.eventFilter); // Multi-select event filter
@@ -502,27 +527,30 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
     const [selectedOrderDetail, setSelectedOrderDetail] = useState<OrderDetailResponse | null>(null);
     const [isDialogOpen, setIsDialogOpen] = useState(false);
     const [isLoading, setIsLoading] = useState(initialData?.orders == null);
-    const [isLoadingAttendees, setIsLoadingAttendees] = useState(false);
-    const [isLoadingMoreAttendees, setIsLoadingMoreAttendees] = useState(false);
+    const [attendeeLoading, setAttendeesLoading] = useState<'initial' | 'more' | null>(null);
+    const isLoadingAttendees = attendeeLoading === 'initial';
     const [isLoadingOrderDetail, setIsLoadingOrderDetail] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [attendeesError, setAttendeesError] = useState<string | null>(null);
-    const [waitlistEntries, setWaitlistEntries] = useState<WaitlistEntry[]>([]);
-    const [waitlistCounts, setWaitlistCounts] = useState<WaitlistResponse['counts']>({});
-    const [waitlistTotal, setWaitlistTotal] = useState(0);
+    const [waitlist, setWaitlist] = useState(EMPTY_WAITLIST);
+    const { entries: waitlistEntries, counts: waitlistCounts, total: waitlistTotal } = waitlist;
     const [waitlistStatus, setWaitlistStatus] = useState<WaitlistStatusFilter>(initialUrlState.waitlistStatus);
-    const [isLoadingWaitlist, setIsLoadingWaitlist] = useState(false);
-    const [isLoadingMoreWaitlist, setIsLoadingMoreWaitlist] = useState(false);
+    const [waitlistLoading, setWaitlistLoading] = useState<'initial' | 'more' | null>(null);
+    const isLoadingWaitlist = waitlistLoading === 'initial';
     const [waitlistError, setWaitlistError] = useState<string | null>(null);
     const [selectedWaitlistIds, setSelectedWaitlistIds] = useState<Set<string>>(new Set());
-    const [isWaitlistEmailPreviewOpen, setIsWaitlistEmailPreviewOpen] = useState(false);
-    const [waitlistNotifyPreview, setWaitlistNotifyPreview] = useState<WaitlistNotifyPreviewResponse | null>(null);
+    const [waitlistEmailPreview, setWaitlistEmailPreview] = useState<WaitlistNotifyPreviewResponse | null>(null);
     const [waitlistRefreshKey, setWaitlistRefreshKey] = useState(0);
     const [ordersRefreshKey, setOrdersRefreshKey] = useState(0);
     const [breakdownRefreshKey, setBreakdownRefreshKey] = useState(0);
     const [organizerEventsRefreshKey, setOrganizerEventsRefreshKey] = useState(0);
     const [waitlistAction, setWaitlistAction] = useState<'preview' | 'notify' | 'remove' | null>(null);
-    const [waitlistConfirm, setWaitlistConfirm] = useState<{ action: 'notify' | 'remove'; payload: WaitlistActionPayload } | null>(null);
+    const [waitlistConfirm, setWaitlistConfirm] = useState<
+        | { action: 'notify'; payload: WaitlistActionPayload; preview: WaitlistNotifyPreviewResponse }
+        | { action: 'remove'; payload: WaitlistActionPayload }
+        | null
+    >(null);
+    const notifyPreview = waitlistConfirm?.action === 'notify' ? waitlistConfirm.preview : null;
 
     // Dialog state
     const [activeTab, setActiveTab] = useState<OrderDetailTab>('details');
@@ -573,8 +601,7 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
     );
 
     const [pageTab, setPageTab] = useState<OrderPageTab>(initialUrlState.pageTab);
-
-
+    const deferredSearchQuery = useDeferredValue(searchQuery);
 
     useEffect(() => {
         const params = buildOrdersPageSearchParams({
@@ -645,7 +672,7 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
         }
     };
 
-    const updateEventFilter = useCallback((nextEventIds: string[]) => {
+    const updateEventFilter = (nextEventIds: string[]) => {
         const currentSingleEventId = eventFilter.length === 1 ? eventFilter[0] : null;
         const nextSingleEventId = nextEventIds.length === 1 ? nextEventIds[0] : null;
         setEventFilter(nextEventIds);
@@ -657,7 +684,7 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                 clearAnswerFiltersForEventSelection(nextEventIds, current)
             );
         }
-    }, [eventFilter]);
+    };
 
     const toggleAnswerFilter = (questionId: string, choice: string) => {
         setAnswerFilters((current) => {
@@ -715,8 +742,6 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
     };
 
     const handleUpdateAttendee = async () => {
-        const readRevision = sessionRevision;
-        const isCurrentSession = () => readRevision === getAuthSessionRevision() && mountedRef.current;
         if (!isCurrentSession()) return;
         if (!selectedOrder) {
             return;
@@ -792,8 +817,6 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
     };
 
     const handleResendEmail = useCallback(async (orderId: string) => {
-        const readRevision = sessionRevision;
-        const isCurrentSession = () => readRevision === getAuthSessionRevision() && mountedRef.current;
         if (!isCurrentSession()) return;
         const order = orders.find((entry) => entry.id === orderId);
         if (order && order.status !== 'completed') {
@@ -831,7 +854,7 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                 setIsResending(false);
             }
         }
-    }, [sessionRevision, orders, emailCooldowns, selectedOrder]);
+    }, [isCurrentSession, orders, emailCooldowns, selectedOrder]);
 
     const handleOpenExportModal = (type: 'attendees' | 'emails') => {
         setExportType(type);
@@ -843,8 +866,6 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
     };
 
     const handleExport = async () => {
-        const readRevision = sessionRevision;
-        const isCurrentSession = () => readRevision === getAuthSessionRevision() && mountedRef.current;
         if (!isCurrentSession()) return;
         if (!organizerId) return;
 
@@ -945,8 +966,6 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
         let isMounted = true;
         const requestVersion = ++ordersRequestVersionRef.current;
         const fetchOrders = async () => {
-            const readRevision = sessionRevision;
-            const isCurrentSession = () => readRevision === getAuthSessionRevision() && mountedRef.current;
             if (!isCurrentSession()) return;
             if (canSkipInitialReads && initialData?.orders && ordersRefreshKey === 0) return;
             if (!organizerId) {
@@ -986,28 +1005,28 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
         return () => {
             isMounted = false;
         };
-    }, [organizerId, ordersRefreshKey, sessionRevision, initialData, canSkipInitialReads]);
+    }, [organizerId, ordersRefreshKey, sessionRevision, initialData, canSkipInitialReads, isCurrentSession]);
 
     useEffect(() => {
-        let isMounted = true;
-        const controller = new AbortController();
         const requestVersion = ++waitlistRequestVersionRef.current;
         const searchChanged = prevWaitlistSearchRef.current !== searchQuery;
         prevWaitlistSearchRef.current = searchQuery;
-
+        const controller = new AbortController();
+        const isCurrentRequest = () => isCurrentSession() && !controller.signal.aborted &&
+            requestVersion === waitlistRequestVersionRef.current;
         const fetchWaitlist = async () => {
-            const readRevision = sessionRevision;
-            const isCurrentSession = () => readRevision === getAuthSessionRevision() && mountedRef.current;
-            if (!isCurrentSession()) return;
+            if (!isCurrentRequest()) return;
             if (!organizerId || pageTab !== 'waitlist' || eventFilter.length !== 1) {
-                setWaitlistEntries([]);
-                setWaitlistCounts({});
-                setWaitlistTotal(0);
-                setIsLoadingWaitlist(false);
+                setWaitlist(EMPTY_WAITLIST);
+                setWaitlistLoading(null);
                 return;
             }
 
-            setIsLoadingWaitlist(true);
+            setWaitlistLoading('initial');
+            if (searchChanged) {
+                await waitForSearchPause(controller.signal);
+                if (!isCurrentRequest()) return;
+            }
             try {
                 const response = await api.get<WaitlistResponse>('/api/v1/orders/waitlist', {
                     params: {
@@ -1020,45 +1039,24 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                     },
                     signal: controller.signal,
                 });
-                if (!isCurrentSession() || !isMounted || requestVersion !== waitlistRequestVersionRef.current) return;
-                setWaitlistEntries(response.entries);
-                setWaitlistCounts(response.counts);
-                setWaitlistTotal(response.total);
+                if (!isCurrentRequest()) return;
+                setWaitlist(response);
                 setSelectedWaitlistIds(new Set());
                 setWaitlistError(null);
             } catch (err) {
-                if (controller.signal.aborted) return;
-                if (!isCurrentSession() || !isMounted || requestVersion !== waitlistRequestVersionRef.current) return;
-                setWaitlistEntries([]);
-                setWaitlistCounts({});
-                setWaitlistTotal(0);
+                if (!isCurrentRequest()) return;
+                setWaitlist(EMPTY_WAITLIST);
                 setWaitlistError(err instanceof Error ? err.message : 'Unable to load waitlist');
             } finally {
-                if (!controller.signal.aborted && isCurrentSession() && isMounted && requestVersion === waitlistRequestVersionRef.current) setIsLoadingWaitlist(false);
+                if (isCurrentRequest()) setWaitlistLoading(null);
             }
         };
 
-        if (searchChanged && pageTab === 'waitlist' && eventFilter.length === 1) {
-            const timer = setTimeout(() => { void fetchWaitlist(); }, 250);
-            return () => {
-                isMounted = false;
-                clearTimeout(timer);
-                controller.abort();
-            };
-        }
-
         void fetchWaitlist();
-        return () => {
-            isMounted = false;
-            controller.abort();
-        };
-    }, [eventFilter, organizerId, pageTab, searchQuery, waitlistRefreshKey, waitlistStatus, sessionRevision]);
+        return () => controller.abort();
+    }, [eventFilter, organizerId, pageTab, searchQuery, waitlistRefreshKey, waitlistStatus, isCurrentSession]);
 
     const selectedWaitlistEventId = pageTab === 'waitlist' && eventFilter.length === 1 ? eventFilter[0] : null;
-
-    useEffect(() => {
-        setWaitlistNotifyPreview(null);
-    }, [selectedWaitlistEventId, selectedWaitlistIds, waitlistStatus]);
 
     const waitlistTotalCount = Object.values(waitlistCounts).reduce((total, count) => total + (count ?? 0), 0);
     const hasMoreWaitlistEntries = waitlistEntries.length < waitlistTotal;
@@ -1131,14 +1129,11 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
         });
     };
     const loadWaitlistNotifyPreview = async (payload: WaitlistActionPayload) => {
-        const readRevision = sessionRevision;
-        const isCurrentSession = () => readRevision === getAuthSessionRevision() && mountedRef.current;
         if (!isCurrentSession()) return;
         setWaitlistAction('preview');
         try {
             const preview = await api.post<WaitlistNotifyPreviewResponse>('/api/v1/orders/waitlist/notify-preview', payload);
             if (!isCurrentSession()) return;
-            setWaitlistNotifyPreview(preview);
             return preview;
         } catch (err) {
             if (!isCurrentSession()) return;
@@ -1151,8 +1146,6 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
         }
     };
     const handlePreviewWaitlist = async () => {
-        const readRevision = sessionRevision;
-        const isCurrentSession = () => readRevision === getAuthSessionRevision() && mountedRef.current;
         if (!isCurrentSession()) return;
         if (!organizerId || !selectedWaitlistEventId) return;
         // Generic preview: no recipients needed, it just shows what buyers receive.
@@ -1162,11 +1155,9 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
             entryIds: [],
         });
         if (!isCurrentSession()) return;
-        if (preview) setIsWaitlistEmailPreviewOpen(true);
+        if (preview) setWaitlistEmailPreview(preview);
     };
     const runNotifyWaitlist = async (payload: WaitlistActionPayload) => {
-        const readRevision = sessionRevision;
-        const isCurrentSession = () => readRevision === getAuthSessionRevision() && mountedRef.current;
         if (!isCurrentSession()) return;
         setWaitlistAction('notify');
         try {
@@ -1187,8 +1178,6 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
         }
     };
     const runRemoveWaitlist = async (payload: WaitlistActionPayload) => {
-        const readRevision = sessionRevision;
-        const isCurrentSession = () => readRevision === getAuthSessionRevision() && mountedRef.current;
         if (!isCurrentSession()) return;
         setWaitlistAction('remove');
         try {
@@ -1207,15 +1196,13 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
         }
     };
     const handleNotifyWaitlist = async (entryIds = selectedWaitlistIdsArray) => {
-        const readRevision = sessionRevision;
-        const isCurrentSession = () => readRevision === getAuthSessionRevision() && mountedRef.current;
         if (!isCurrentSession()) return;
         const payload = waitlistActionPayload(entryIds);
         if (!payload) return;
         const preview = await loadWaitlistNotifyPreview(payload);
         if (!isCurrentSession()) return;
         if (!preview) return;
-        setWaitlistConfirm({ action: 'notify', payload });
+        setWaitlistConfirm({ action: 'notify', payload, preview });
     };
     const handleRemoveWaitlist = (entryIds = selectedWaitlistIdsArray) => {
         const payload = waitlistActionPayload(entryIds);
@@ -1224,14 +1211,12 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
     };
     const confirmWaitlistAction = async () => {
         const confirmation = waitlistConfirm;
-        if (!confirmation) return;
+        if (!confirmation || notifyPreview?.blocker) return;
         setWaitlistConfirm(null);
         if (confirmation.action === 'notify') await runNotifyWaitlist(confirmation.payload);
         else await runRemoveWaitlist(confirmation.payload);
     };
     const handleExportWaitlist = async () => {
-        const readRevision = sessionRevision;
-        const isCurrentSession = () => readRevision === getAuthSessionRevision() && mountedRef.current;
         if (!isCurrentSession()) return;
         if (!organizerId || !selectedWaitlistEventId) return;
         try {
@@ -1259,13 +1244,11 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
         }
     };
     const handleLoadMoreWaitlist = async () => {
-        const readRevision = sessionRevision;
-        const isCurrentSession = () => readRevision === getAuthSessionRevision() && mountedRef.current;
         if (!isCurrentSession()) return;
-        if (!organizerId || !selectedWaitlistEventId || isLoadingMoreWaitlist) return;
+        if (!organizerId || !selectedWaitlistEventId || waitlistLoading) return;
 
         const requestVersion = waitlistRequestVersionRef.current;
-        setIsLoadingMoreWaitlist(true);
+        setWaitlistLoading('more');
         try {
             const response = await api.get<WaitlistResponse>('/api/v1/orders/waitlist', {
                 params: {
@@ -1278,36 +1261,34 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                 },
             });
             if (!isCurrentSession() || requestVersion !== waitlistRequestVersionRef.current) return;
-            setWaitlistEntries((current) => [...current, ...response.entries]);
-            setWaitlistCounts(response.counts);
-            setWaitlistTotal(response.total);
+            setWaitlist(current => ({ ...response, entries: [...current.entries, ...response.entries] }));
             setWaitlistError(null);
         } catch (err) {
             if (!isCurrentSession() || requestVersion !== waitlistRequestVersionRef.current) return;
             toast.error(err, 'Unable to load more waitlist entries');
         } finally {
             if (isCurrentSession() && requestVersion === waitlistRequestVersionRef.current) {
-                setIsLoadingMoreWaitlist(false);
+                setWaitlistLoading(null);
             }
-            }
+        }
     };
 
     useEffect(() => {
-        let isMounted = true;
-        const controller = new AbortController();
         const requestVersion = ++attendeeRequestVersionRef.current;
         const searchChanged = prevAttendeeSearchRef.current !== searchQuery;
         prevAttendeeSearchRef.current = searchQuery;
-
+        const controller = new AbortController();
+        const isCurrentRequest = () => isCurrentSession() && !controller.signal.aborted &&
+            requestVersion === attendeeRequestVersionRef.current;
         const fetchAttendees = async () => {
-            const readRevision = sessionRevision;
-            const isCurrentSession = () => readRevision === getAuthSessionRevision() && mountedRef.current;
-            if (!isCurrentSession()) return;
-            if (!organizerId || pageTab !== 'attendees') {
-                return;
-            }
+            if (!isCurrentRequest()) return;
+            if (!organizerId || pageTab !== 'attendees') return;
 
-            setIsLoadingAttendees(true);
+            setAttendeesLoading('initial');
+            if (searchChanged) {
+                await waitForSearchPause(controller.signal);
+                if (!isCurrentRequest()) return;
+            }
             try {
                 const params = buildAttendeesQueryParams({
                     organizerId,
@@ -1323,7 +1304,7 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                     params,
                     signal: controller.signal,
                 });
-                if (!isCurrentSession() || !isMounted || requestVersion !== attendeeRequestVersionRef.current) {
+                if (!isCurrentRequest()) {
                     return;
                 }
                 setAttendees(response.attendees);
@@ -1339,10 +1320,8 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                 setSelectedEventQuestions(response.eventQuestions ?? []);
                 setAttendeesError(null);
             } catch (err) {
-                if (controller.signal.aborted) return;
-                if (!isCurrentSession()) return;
                 const message = err instanceof Error ? err.message : 'Unable to load attendees';
-                if (!isCurrentSession() || !isMounted || requestVersion !== attendeeRequestVersionRef.current) {
+                if (!isCurrentRequest()) {
                     return;
                 }
                 setAttendees([]);
@@ -1351,38 +1330,22 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                 setSelectedEventQuestions([]);
                 setAttendeesError(message);
             } finally {
-                if (!controller.signal.aborted && isCurrentSession() && isMounted && requestVersion === attendeeRequestVersionRef.current) {
-                    setIsLoadingAttendees(false);
-                }
+                if (isCurrentRequest()) setAttendeesLoading(null);
             }
         };
 
-        if (searchChanged && pageTab === 'attendees') {
-            const timer = setTimeout(() => { void fetchAttendees(); }, 250);
-            return () => {
-                isMounted = false;
-                clearTimeout(timer);
-                controller.abort();
-            };
-        }
-
         void fetchAttendees();
-        return () => {
-            isMounted = false;
-            controller.abort();
-        };
-    }, [organizerId, pageTab, searchQuery, statusFilter, eventFilter, answerFilters, sessionRevision]);
+        return () => controller.abort();
+    }, [organizerId, pageTab, searchQuery, statusFilter, eventFilter, answerFilters, isCurrentSession]);
 
     const handleLoadMoreAttendees = async () => {
-        const readRevision = sessionRevision;
-        const isCurrentSession = () => readRevision === getAuthSessionRevision() && mountedRef.current;
         if (!isCurrentSession()) return;
-        if (!organizerId || isLoadingMoreAttendees) {
+        if (!organizerId || attendeeLoading) {
             return;
         }
 
         const requestVersion = attendeeRequestVersionRef.current;
-        setIsLoadingMoreAttendees(true);
+        setAttendeesLoading('more');
         try {
             const params = buildAttendeesQueryParams({
                 organizerId,
@@ -1423,7 +1386,7 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
             setAttendeesError(message);
         } finally {
             if (isCurrentSession() && requestVersion === attendeeRequestVersionRef.current) {
-                setIsLoadingMoreAttendees(false);
+                setAttendeesLoading(null);
             }
         }
     };
@@ -1433,8 +1396,6 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
         let isMounted = true;
         const requestVersion = ++breakdownRequestVersionRef.current;
         const fetchBreakdown = async () => {
-            const readRevision = sessionRevision;
-            const isCurrentSession = () => readRevision === getAuthSessionRevision() && mountedRef.current;
             if (!isCurrentSession()) return;
             if (canSkipInitialReads && initialData?.ticketBreakdown && breakdownRefreshKey === 0) return;
             if (!organizerId) {
@@ -1466,15 +1427,13 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
         return () => {
             isMounted = false;
         };
-    }, [breakdownRefreshKey, organizerId, sessionRevision, initialData, canSkipInitialReads]);
+    }, [breakdownRefreshKey, organizerId, isCurrentSession, initialData, canSkipInitialReads]);
 
     useEffect(() => {
         let isMounted = true;
         const requestVersion = ++organizerEventsRequestVersionRef.current;
 
         const fetchOrganizerEvents = async () => {
-            const readRevision = sessionRevision;
-            const isCurrentSession = () => readRevision === getAuthSessionRevision() && mountedRef.current;
             if (!isCurrentSession()) return;
             if (canSkipInitialReads && initialData?.organizerEvents && organizerEventsRefreshKey === 0) return;
             if (!organizerId) {
@@ -1500,22 +1459,15 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
         return () => {
             isMounted = false;
         };
-    }, [organizerEventsRefreshKey, organizerId, sessionRevision, initialData, canSkipInitialReads]);
+    }, [organizerEventsRefreshKey, organizerId, isCurrentSession, initialData, canSkipInitialReads]);
 
     useEffect(() => {
-        if (!isDialogOpen || !selectedOrder) {
-            setSelectedOrderDetail(null);
-            setIsLoadingOrderDetail(false);
-            return;
-        }
+        if (!isDialogOpen || !selectedOrder) return;
 
         let isMounted = true;
-        setIsLoadingOrderDetail(true);
-
         const fetchOrderDetail = async () => {
-            const readRevision = sessionRevision;
-            const isCurrentSession = () => readRevision === getAuthSessionRevision() && mountedRef.current;
             if (!isCurrentSession()) return;
+            setIsLoadingOrderDetail(true);
             try {
                 const detail = await api.get<OrderDetailResponse>(`/api/v1/orders/${selectedOrder.id}`);
                 if (!isCurrentSession() || !isMounted) {
@@ -1540,21 +1492,22 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
         return () => {
             isMounted = false;
         };
-    }, [isDialogOpen, selectedOrder, sessionRevision]);
+    }, [isDialogOpen, selectedOrder, isCurrentSession]);
 
     const filteredOrders = useMemo(() => {
+        if (pageTab !== 'orders') return [];
         const normalizedSearch = deferredSearchQuery.trim().toLowerCase();
+        if (!normalizedSearch && statusFilter === 'all' && eventFilter.length === 0) return orders;
         return orders.filter(order => {
-            const matchesSearch = !normalizedSearch ||
+            if (statusFilter !== 'all' && order.status !== statusFilter) return false;
+            if (eventFilter.length && !eventFilter.includes(order.event.id)) return false;
+            return !normalizedSearch ||
                 order.orderNumber.toLowerCase().includes(normalizedSearch) ||
                 (order.attendee.name ?? '').toLowerCase().includes(normalizedSearch) ||
                 order.attendee.email.toLowerCase().includes(normalizedSearch) ||
                 (order.promo?.code ?? '').toLowerCase().includes(normalizedSearch);
-            const matchesStatus = statusFilter === 'all' || order.status === statusFilter;
-            const matchesEvent = eventFilter.length === 0 || eventFilter.includes(order.event.id);
-            return matchesSearch && matchesStatus && matchesEvent;
         });
-    }, [orders, deferredSearchQuery, statusFilter, eventFilter]);
+    }, [orders, pageTab, deferredSearchQuery, statusFilter, eventFilter]);
 
     const filteredAttendees = useMemo(() => {
         if (eventFilter.length === 0) return attendees;
@@ -1573,12 +1526,9 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
         () => eventBreakdowns.find((event) => event.isActive)?.eventId ?? eventOptions[0]?.id ?? null,
         [eventBreakdowns, eventOptions],
     );
-    useEffect(() => {
-        if (pageTab !== 'waitlist' || eventFilter.length > 0 || !defaultWaitlistEventId) {
-            return;
-        }
+    if (pageTab === 'waitlist' && eventFilter.length === 0 && defaultWaitlistEventId) {
         updateEventFilter([defaultWaitlistEventId]);
-    }, [defaultWaitlistEventId, eventFilter.length, pageTab, updateEventFilter]);
+    }
     const attendeeAnswerDisplayMode = getAttendeeAnswerDisplayMode(eventFilter);
     const selectedEventQuestionLabels = useMemo(() => {
         if (attendeeAnswerDisplayMode !== 'visible') {
@@ -1588,10 +1538,10 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
         return buildAnswerQuestionLabelList(selectedEventQuestions, filteredAttendees);
     }, [attendeeAnswerDisplayMode, filteredAttendees, selectedEventQuestions]);
 
-    const openOrderDetails = useCallback((order: OrderResponse) => {
+    const openOrder = useCallback((order: OrderResponse, tab: OrderDetailTab) => {
         setSelectedOrder(order);
         setSelectedOrderDetail(null);
-        setActiveTab('details');
+        setActiveTab(tab);
         setRefundType('full');
         setPartialAmount('');
         setSelectedTicketIds(new Set());
@@ -1599,16 +1549,16 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
         setIsDialogOpen(true);
     }, []);
 
-    const openOrderRefund = useCallback((order: OrderResponse) => {
-        setSelectedOrder(order);
+    const openOrderDetails = useCallback((order: OrderResponse) => openOrder(order, 'details'), [openOrder]);
+    const openOrderRefund = useCallback((order: OrderResponse) => openOrder(order, 'refund'), [openOrder]);
+    const closeOrder = () => {
+        setIsDialogOpen(false);
         setSelectedOrderDetail(null);
-        setActiveTab('refund');
-        setRefundType('full');
-        setPartialAmount('');
+        setIsLoadingOrderDetail(false);
         setSelectedTicketIds(new Set());
+        setPartialAmount('');
         setRefundError(null);
-        setIsDialogOpen(true);
-    }, []);
+    };
 
     const detailOrder = selectedOrderDetail ?? selectedOrder;
     const detailAttendee = detailOrder?.attendee as OrderDetailResponse['attendee'] | undefined;
@@ -1680,6 +1630,145 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
         orders[0]?.totals.currency ??
         'GBP';
     const netRevenueCurrency = orders[0]?.totals.netCurrency ?? fallbackCurrency;
+
+    const reportFilters = (pageTab === 'attendees' || pageTab === 'orders') && (
+        <CardContent className="py-4">
+            <div className="flex flex-col gap-4">
+                <div className="relative flex-1">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                    <Input
+                        placeholder={pageTab === 'attendees'
+                            ? 'Search attendees, buyers, ticket codes, or events...'
+                            : 'Search by order ID, name, email, or promo code...'}
+                        ref={searchInputRef}
+                        // A deliberate search touch must reach the input through the status select's modal pointer lock.
+                        style={statusOpen ? { pointerEvents: 'auto' } : undefined}
+                        onPointerDown={handleSearchPointerDown}
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        className="pl-9 pr-10 h-10 bg-background md:bg-background/80 md:backdrop-blur"
+                    />
+                    {pageTab === 'attendees' && isLoadingAttendees && attendees.length > 0 ? (
+                        <Loader2 className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 animate-spin text-muted-foreground" />
+                    ) : searchQuery && (
+                        <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label="Clear search"
+                            className="absolute right-1 top-1/2 -translate-y-1/2 h-8 w-8"
+                            onClick={() => setSearchQuery('')}
+                        >
+                            <X className="h-4 w-4" />
+                        </Button>
+                    )}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                    <Select open={statusOpen} onOpenChange={setStatusOpen} value={statusFilter} onValueChange={(value) => setStatusFilter(value as OrderStatusFilter)}>
+                        <SelectTrigger className="w-[150px] h-10 bg-background md:bg-background/80 md:backdrop-blur">
+                            <Filter className="h-4 w-4 mr-2" />
+                            <SelectValue placeholder="Status" />
+                        </SelectTrigger>
+                        <SelectContent onCloseAutoFocus={preserveFilterFocus}>
+                            <SelectItem value="all">All Status</SelectItem>
+                            <SelectItem value="completed">Paid</SelectItem>
+                            <SelectItem value="refunded">Refunded</SelectItem>
+                            <SelectItem value="partially_refunded">Partial Refund</SelectItem>
+                        </SelectContent>
+                    </Select>
+
+                    {/* Event Filter Dropdown */}
+                    <ReportMenu align="start" className="w-64 max-h-72 overflow-y-auto overscroll-contain" onCloseAutoFocus={preserveFilterFocus} trigger={
+                        <Button variant="outline" className="h-10 bg-background md:bg-background/80 md:backdrop-blur">
+                            <Ticket className="h-4 w-4 mr-2" />
+                            Events {eventFilter.length > 0 && `(${eventFilter.length})`}
+                            <ChevronDown className="h-4 w-4 ml-2" />
+                        </Button>
+                    }>
+                        <DropdownMenuCheckboxItem
+                            checked={eventFilter.length === 0}
+                            onCheckedChange={() => updateEventFilter([])}
+                            onSelect={(event) => event.preventDefault()}
+                            className="font-medium py-2 touch-manipulation"
+                        >
+                            All Events
+                        </DropdownMenuCheckboxItem>
+                        {eventOptions.map((event) => (
+                            <DropdownMenuCheckboxItem
+                                key={event.id}
+                                checked={eventFilter.includes(event.id)}
+                                onCheckedChange={() => {
+                                    if (eventFilter.includes(event.id)) {
+                                        updateEventFilter(eventFilter.filter(id => id !== event.id));
+                                    } else {
+                                        updateEventFilter([...eventFilter, event.id]);
+                                    }
+                                }}
+                                onSelect={(e) => e.preventDefault()}
+                                className="py-2 touch-manipulation"
+                            >
+                                <span className="truncate">{event.name}</span>
+                            </DropdownMenuCheckboxItem>
+                        ))}
+                    </ReportMenu>
+
+                    {pageTab === 'attendees' && eventFilter.length === 1 && answerFilterQuestions.map((question) => {
+                        const selectedCount = answerFilters[question.questionId]?.length ?? 0;
+                        return (
+                            <ReportMenu key={question.questionId} align="start" className="w-64" onCloseAutoFocus={preserveFilterFocus} trigger={
+                                <Button
+                                    variant="outline"
+                                    className="h-10 max-w-full bg-background md:bg-background/80 md:backdrop-blur"
+                                >
+                                    <Filter className="h-4 w-4 mr-2 shrink-0" />
+                                    <span className="max-w-48 truncate">{question.label}</span>
+                                    {selectedCount > 0 && (
+                                        <Badge variant="secondary" className="ml-2 h-5 min-w-5 px-1.5">
+                                            {selectedCount}
+                                        </Badge>
+                                    )}
+                                    <ChevronDown className="h-4 w-4 ml-2 shrink-0" />
+                                </Button>
+                            }>
+                                {question.options.map((option) => (
+                                    <DropdownMenuCheckboxItem
+                                        key={option.value}
+                                        checked={answerFilters[question.questionId]?.includes(option.value) ?? false}
+                                        onCheckedChange={() => toggleAnswerFilter(question.questionId, option.value)}
+                                        onSelect={(event) => event.preventDefault()}
+                                        className="py-2 touch-manipulation"
+                                    >
+                                        <span className="flex min-w-0 flex-1 items-center justify-between gap-3">
+                                            <span className="truncate">{option.value}</span>
+                                            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                                                ({option.count})
+                                            </span>
+                                        </span>
+                                    </DropdownMenuCheckboxItem>
+                                ))}
+                            </ReportMenu>
+                        );
+                    })}
+
+                    <ReportMenu align="end" onCloseAutoFocus={preserveFilterFocus} trigger={
+                        <Button variant="outline" className="h-10 bg-background md:bg-background/80 md:backdrop-blur">
+                            <Download className="h-4 w-4 mr-2" />
+                            Export
+                            <ChevronDown className="h-4 w-4 ml-2" />
+                        </Button>
+                    }>
+                        <DropdownMenuItem onClick={() => handleOpenExportModal('attendees')}>
+                            <Users className="mr-2 h-4 w-4" />
+                            Attendee List
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => handleOpenExportModal('emails')}>
+                            <Mail className="mr-2 h-4 w-4" />
+                            Email List
+                        </DropdownMenuItem>
+                    </ReportMenu>
+                </div>
+            </div>
+        </CardContent>
+    );
 
     return (
         <div className={cn("min-h-screen bg-muted/30", initialData && styles.seeded)}>
@@ -2039,145 +2128,7 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                         className="space-y-6"
                     >
                         <Card className="bg-linear-to-br from-indigo-50/50 via-purple-50/30 to-pink-50/50 dark:from-indigo-950/20 dark:via-purple-950/10 dark:to-pink-950/20 border-indigo-100/50 dark:border-indigo-900/50">
-                            <CardContent className="py-4">
-                                <div className="flex flex-col gap-4">
-                                    <div className="relative flex-1">
-                                        <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                                        <Input
-                                            placeholder="Search attendees, buyers, ticket codes, or events..."
-                                            ref={searchInputRef}
-                                            value={searchQuery}
-                                            onChange={(e) => setSearchQuery(e.target.value)}
-                                            className="pl-9 pr-10 h-10 bg-background md:bg-background/80 md:backdrop-blur"
-                                        />
-                                        {isLoadingAttendees && attendees.length > 0 ? (
-                                            <Loader2 className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 animate-spin text-muted-foreground" />
-                                        ) : searchQuery && (
-                                            <Button
-                                                variant="ghost"
-                                                size="icon"
-                                                aria-label="Clear search"
-                                                className="absolute right-1 top-1/2 -translate-y-1/2 h-8 w-8"
-                                                onClick={() => setSearchQuery('')}
-                                            >
-                                                <X className="h-4 w-4" />
-                                            </Button>
-                                        )}
-                                    </div>
-                                    <div className="flex flex-wrap gap-2">
-                                        <Select value={statusFilter} onValueChange={(value) => setStatusFilter(value as OrderStatusFilter)}>
-                                            <SelectTrigger className="w-[150px] h-10 bg-background md:bg-background/80 md:backdrop-blur">
-                                                <Filter className="h-4 w-4 mr-2" />
-                                                <SelectValue placeholder="Status" />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                <SelectItem value="all">All Status</SelectItem>
-                                                <SelectItem value="completed">Paid</SelectItem>
-                                                <SelectItem value="refunded">Refunded</SelectItem>
-                                                <SelectItem value="partially_refunded">Partial Refund</SelectItem>
-                                            </SelectContent>
-                                        </Select>
-
-                                        <DropdownMenu modal={false}>
-                                            <DropdownMenuTrigger asChild>
-                                                <Button variant="outline" className="h-10 bg-background md:bg-background/80 md:backdrop-blur">
-                                                    <Ticket className="h-4 w-4 mr-2" />
-                                                    Events {eventFilter.length > 0 && `(${eventFilter.length})`}
-                                                    <ChevronDown className="h-4 w-4 ml-2" />
-                                                </Button>
-                                            </DropdownMenuTrigger>
-                                            <DropdownMenuContent align="start" className="w-64 max-h-72 overflow-y-auto overscroll-contain">
-                                                <DropdownMenuCheckboxItem
-                                                    checked={eventFilter.length === 0}
-                                                    onCheckedChange={() => updateEventFilter([])}
-                                                    onSelect={(event) => event.preventDefault()}
-                                                    className="font-medium py-2 touch-manipulation"
-                                                >
-                                                    All Events
-                                                </DropdownMenuCheckboxItem>
-                                                {eventOptions.map((event) => (
-                                                    <DropdownMenuCheckboxItem
-                                                        key={event.id}
-                                                        checked={eventFilter.includes(event.id)}
-                                                        onCheckedChange={() => {
-                                                            if (eventFilter.includes(event.id)) {
-                                                                updateEventFilter(eventFilter.filter(id => id !== event.id));
-                                                            } else {
-                                                                updateEventFilter([...eventFilter, event.id]);
-                                                            }
-                                                        }}
-                                                        onSelect={(e) => e.preventDefault()}
-                                                        className="py-2 touch-manipulation"
-                                                    >
-                                                        <span className="truncate">{event.name}</span>
-                                                    </DropdownMenuCheckboxItem>
-                                                ))}
-                                            </DropdownMenuContent>
-                                        </DropdownMenu>
-
-                                        {eventFilter.length === 1 && answerFilterQuestions.map((question) => {
-                                            const selectedCount = answerFilters[question.questionId]?.length ?? 0;
-                                            return (
-                                                <DropdownMenu key={question.questionId} modal={false}>
-                                                    <DropdownMenuTrigger asChild>
-                                                        <Button
-                                                            variant="outline"
-                                                            className="h-10 max-w-full bg-background md:bg-background/80 md:backdrop-blur"
-                                                        >
-                                                            <Filter className="h-4 w-4 mr-2 shrink-0" />
-                                                            <span className="max-w-48 truncate">{question.label}</span>
-                                                            {selectedCount > 0 && (
-                                                                <Badge variant="secondary" className="ml-2 h-5 min-w-5 px-1.5">
-                                                                    {selectedCount}
-                                                                </Badge>
-                                                            )}
-                                                            <ChevronDown className="h-4 w-4 ml-2 shrink-0" />
-                                                        </Button>
-                                                    </DropdownMenuTrigger>
-                                                    <DropdownMenuContent align="start" className="w-64">
-                                                        {question.options.map((option) => (
-                                                            <DropdownMenuCheckboxItem
-                                                                key={option.value}
-                                                                checked={answerFilters[question.questionId]?.includes(option.value) ?? false}
-                                                                onCheckedChange={() => toggleAnswerFilter(question.questionId, option.value)}
-                                                                onSelect={(event) => event.preventDefault()}
-                                                                className="py-2 touch-manipulation"
-                                                            >
-                                                                <span className="flex min-w-0 flex-1 items-center justify-between gap-3">
-                                                                    <span className="truncate">{option.value}</span>
-                                                                    <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                                                                        ({option.count})
-                                                                    </span>
-                                                                </span>
-                                                            </DropdownMenuCheckboxItem>
-                                                        ))}
-                                                    </DropdownMenuContent>
-                                                </DropdownMenu>
-                                            );
-                                        })}
-
-                                        <DropdownMenu modal={false}>
-                                            <DropdownMenuTrigger asChild>
-                                                <Button variant="outline" className="h-10 bg-background md:bg-background/80 md:backdrop-blur">
-                                                    <Download className="h-4 w-4 mr-2" />
-                                                    Export
-                                                    <ChevronDown className="h-4 w-4 ml-2" />
-                                                </Button>
-                                            </DropdownMenuTrigger>
-                                            <DropdownMenuContent align="end">
-                                                <DropdownMenuItem onClick={() => handleOpenExportModal('attendees')}>
-                                                    <Users className="mr-2 h-4 w-4" />
-                                                    Attendee List
-                                                </DropdownMenuItem>
-                                                <DropdownMenuItem onClick={() => handleOpenExportModal('emails')}>
-                                                    <Mail className="mr-2 h-4 w-4" />
-                                                    Email List
-                                                </DropdownMenuItem>
-                                            </DropdownMenuContent>
-                                        </DropdownMenu>
-                                    </div>
-                                </div>
-                            </CardContent>
+                            {reportFilters}
                         </Card>
 
                         {eventFilter.length > 0 && (
@@ -2378,9 +2329,9 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                                         <Button
                                             variant="outline"
                                             onClick={handleLoadMoreAttendees}
-                                            disabled={isLoadingMoreAttendees}
+                                            disabled={attendeeLoading !== null}
                                         >
-                                            {isLoadingMoreAttendees
+                                            {attendeeLoading === 'more'
                                                 ? 'Loading attendees...'
                                                 : `Load more (${attendees.length} of ${attendeeTotal})`}
                                         </Button>
@@ -2568,7 +2519,7 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                                                             <div className="min-w-0 flex-1">
                                                                 <p className="truncate font-medium text-foreground">{entry.email}</p>
                                                                 <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                                                                    {entry.ticketTypeName} - {new Date(entry.createdAt).toLocaleDateString('en-GB', { dateStyle: 'long' })}
+                                                                    {entry.ticketTypeName} - {formatWaitlistDate(entry.createdAt)}
                                                                 </p>
                                                             </div>
                                                         </div>
@@ -2654,16 +2605,13 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                                                     <TableCell className="min-w-[220px] max-w-[340px]">
                                                         <div className="min-w-0">
                                                             <p className="truncate font-medium text-foreground">{entry.email}</p>
-                                                            <p className="mt-0.5 truncate text-xs text-muted-foreground md:hidden">
-                                                                {entry.ticketTypeName} - {new Date(entry.createdAt).toLocaleDateString('en-GB', { dateStyle: 'long' })}
-                                                            </p>
                                                         </div>
                                                     </TableCell>
                                                     <TableCell className="hidden max-w-[220px] md:table-cell">
                                                         <span className="block truncate text-muted-foreground">{entry.ticketTypeName}</span>
                                                     </TableCell>
                                                     <TableCell className="hidden text-muted-foreground lg:table-cell">
-                                                        {new Date(entry.createdAt).toLocaleDateString('en-GB', { dateStyle: 'long' })}
+                                                        {formatWaitlistDate(entry.createdAt)}
                                                     </TableCell>
                                                     <TableCell className="text-center">
                                                         <Badge
@@ -2710,10 +2658,10 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                                 <div className="flex justify-center pt-2">
                                     <Button
                                         variant="outline"
-                                        disabled={isLoadingMoreWaitlist}
+                                        disabled={waitlistLoading !== null}
                                         onClick={() => void handleLoadMoreWaitlist()}
                                     >
-                                        {isLoadingMoreWaitlist
+                                        {waitlistLoading === 'more'
                                             ? 'Loading entries...'
                                             : `Load more (${waitlistEntries.length} of ${waitlistTotal})`}
                                     </Button>
@@ -2729,106 +2677,7 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                     <>
                         {/* Filters & Search with gradient background */}
                         <Card className="mb-6 bg-linear-to-br from-indigo-50/50 via-purple-50/30 to-pink-50/50 dark:from-indigo-950/20 dark:via-purple-950/10 dark:to-pink-950/20 border-indigo-100/50 dark:border-indigo-900/50">
-                            <CardContent className="py-4">
-                                <div className="flex flex-col gap-4">
-                                    <div className="relative flex-1">
-                                        <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                                        <Input
-                                            placeholder="Search by order ID, name, email, or promo code..."
-                                            ref={searchInputRef}
-                                            // A deliberate search touch must reach the input through the status select's modal pointer lock.
-                                            style={openOrdersFilter ? { pointerEvents: 'auto' } : undefined}
-                                            onPointerDown={handleSearchPointerDown}
-                                            value={searchQuery}
-                                            onChange={(e) => setSearchQuery(e.target.value)}
-                                            className="pl-9 pr-10 h-10 bg-background md:bg-background/80 md:backdrop-blur"
-                                        />
-                                        {searchQuery && (
-                                            <Button
-                                                variant="ghost"
-                                                size="icon"
-                                                aria-label="Clear search"
-                                                className="absolute right-1 top-1/2 -translate-y-1/2 h-8 w-8"
-                                                onClick={() => setSearchQuery('')}
-                                            >
-                                                <X className="h-4 w-4" />
-                                            </Button>
-                                        )}
-                                    </div>
-                                    <div className="flex flex-wrap gap-2">
-                                        <Select open={openOrdersFilter === 'status'} onOpenChange={open => changeOrdersFilterOpen('status', open)} value={statusFilter} onValueChange={(value) => setStatusFilter(value as OrderStatusFilter)}>
-                                            <SelectTrigger className="w-[150px] h-10 bg-background md:bg-background/80 md:backdrop-blur">
-                                                <Filter className="h-4 w-4 mr-2" />
-                                                <SelectValue placeholder="Status" />
-                                            </SelectTrigger>
-                                            <SelectContent onCloseAutoFocus={preserveSearchFocus}>
-                                                <SelectItem value="all">All Status</SelectItem>
-                                                <SelectItem value="completed">Paid</SelectItem>
-                                                <SelectItem value="refunded">Refunded</SelectItem>
-                                                <SelectItem value="partially_refunded">Partial Refund</SelectItem>
-                                            </SelectContent>
-                                        </Select>
-
-                                        {/* Event Filter Dropdown */}
-                                        <DropdownMenu modal={false}>
-                                            <DropdownMenuTrigger asChild>
-                                                <Button variant="outline" className="h-10 bg-background md:bg-background/80 md:backdrop-blur">
-                                                    <Ticket className="h-4 w-4 mr-2" />
-                                                    Events {eventFilter.length > 0 && `(${eventFilter.length})`}
-                                                    <ChevronDown className="h-4 w-4 ml-2" />
-                                                </Button>
-                                            </DropdownMenuTrigger>
-                                            <DropdownMenuContent align="start" className="w-64 max-h-72 overflow-y-auto overscroll-contain" onCloseAutoFocus={preserveSearchFocus}>
-                                                <DropdownMenuCheckboxItem
-                                                    checked={eventFilter.length === 0}
-                                                    onCheckedChange={() => updateEventFilter([])}
-                                                    onSelect={(event) => event.preventDefault()}
-                                                    className="font-medium py-2 touch-manipulation"
-                                                >
-                                                    All Events
-                                                </DropdownMenuCheckboxItem>
-                                                {eventOptions.map((event) => (
-                                                    <DropdownMenuCheckboxItem
-                                                        key={event.id}
-                                                        checked={eventFilter.includes(event.id)}
-                                                        onCheckedChange={() => {
-                                                            if (eventFilter.includes(event.id)) {
-                                                                updateEventFilter(eventFilter.filter(id => id !== event.id));
-                                                            } else {
-                                                                updateEventFilter([...eventFilter, event.id]);
-                                                            }
-                                                        }}
-                                                        onSelect={(e) => e.preventDefault()}
-                                                        className="py-2 touch-manipulation"
-                                                    >
-                                                        <span className="truncate">{event.name || "Unnamed Event"}</span>
-                                                    </DropdownMenuCheckboxItem>
-                                                ))}
-                                            </DropdownMenuContent>
-                                        </DropdownMenu>
-
-                                        <DropdownMenu modal={false}>
-                                            <DropdownMenuTrigger asChild>
-                                                <Button variant="outline" className="h-10 bg-background md:bg-background/80 md:backdrop-blur">
-                                                    <Download className="h-4 w-4 mr-2" />
-                                                    Export
-                                                    <ChevronDown className="h-4 w-4 ml-2" />
-                                                </Button>
-                                            </DropdownMenuTrigger>
-                                            <DropdownMenuContent align="end" onCloseAutoFocus={preserveSearchFocus}>
-                                                <DropdownMenuItem onClick={() => handleOpenExportModal('attendees')}>
-                                                    <Users className="mr-2 h-4 w-4" />
-                                                    Attendee List
-                                                </DropdownMenuItem>
-                                                <DropdownMenuItem onClick={() => handleOpenExportModal('emails')}>
-                                                    <Mail className="mr-2 h-4 w-4" />
-                                                    Email List
-                                                </DropdownMenuItem>
-                                            </DropdownMenuContent>
-                                        </DropdownMenu>
-                                    </div>
-                                </div>
-                            </CardContent>
+                            {reportFilters}
                         </Card>
 
                         {/* Event Filter Chips */}
@@ -2894,6 +2743,7 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                                     <OrderCard
                                         key={order.id}
                                         order={order}
+                                        showDesktopActions={false}
                                         onViewDetails={openOrderDetails}
                                         onResendEmail={handleResendEmail}
                                         onRefund={openOrderRefund}
@@ -2935,7 +2785,7 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                     </>
                 )}
 
-                <Dialog open={isWaitlistEmailPreviewOpen} onOpenChange={setIsWaitlistEmailPreviewOpen}>
+                <Dialog open={waitlistEmailPreview !== null} onOpenChange={(open) => !open && setWaitlistEmailPreview(null)}>
                     <DialogContent className="w-[calc(100vw-1rem)] max-w-[calc(100vw-1rem)] max-h-[90dvh] overflow-hidden p-0 sm:max-w-3xl">
                         <DialogHeader className="border-b px-4 py-4 sm:px-6">
                             <DialogTitle>Waitlist email preview</DialogTitle>
@@ -2943,22 +2793,22 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                                 This is the email waitlisted buyers receive when you notify them.
                             </DialogDescription>
                         </DialogHeader>
-                        {waitlistNotifyPreview && (
+                        {waitlistEmailPreview && (
                             <div className="space-y-2 border-b px-4 py-3 text-sm sm:px-6">
                                 <div>
                                     <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
                                         Subject line
                                     </p>
-                                    <p className="font-medium text-foreground">{waitlistNotifyPreview.subject}</p>
+                                    <p className="font-medium text-foreground">{waitlistEmailPreview.subject}</p>
                                 </div>
-                                {waitlistNotifyPreview.availableQuantityWarning && (
+                                {waitlistEmailPreview.availableQuantityWarning && (
                                     <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800">
-                                        {waitlistNotifyPreview.availableQuantityWarning}
+                                        {waitlistEmailPreview.availableQuantityWarning}
                                     </p>
                                 )}
-                                {waitlistNotifyPreview.blocker && (
+                                {waitlistEmailPreview.blocker && (
                                     <p className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-destructive">
-                                        {waitlistNotifyPreview.blocker}
+                                        {waitlistEmailPreview.blocker}
                                     </p>
                                 )}
                             </div>
@@ -2967,7 +2817,7 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                             <div className="pointer-events-none mx-auto w-full max-w-[640px] overflow-hidden rounded-lg border bg-white">
                                 <iframe
                                     title="Waitlist notification email HTML preview"
-                                    srcDoc={waitlistNotifyPreview?.html ?? ''}
+                                    srcDoc={waitlistEmailPreview?.html ?? ''}
                                     className="h-[980px] w-full max-w-full bg-white"
                                     sandbox=""
                                 />
@@ -2988,16 +2838,16 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                                     : `Remove ${waitlistConfirm?.payload.entryIds.length ?? 0} selected waitlist entr${waitlistConfirm?.payload.entryIds.length === 1 ? 'y' : 'ies'} from this event.`}
                             </DialogDescription>
                         </DialogHeader>
-                        {waitlistConfirm?.action === 'notify' && waitlistNotifyPreview && (
+                        {notifyPreview && (
                             <div className="space-y-2 text-sm">
-                                {waitlistNotifyPreview.availableQuantityWarning && (
+                                {notifyPreview.availableQuantityWarning && (
                                     <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800">
-                                        {waitlistNotifyPreview.availableQuantityWarning}
+                                        {notifyPreview.availableQuantityWarning}
                                     </p>
                                 )}
-                                {waitlistNotifyPreview.blocker && (
+                                {notifyPreview.blocker && (
                                     <p className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-destructive">
-                                        {waitlistNotifyPreview.blocker}
+                                        {notifyPreview.blocker}
                                     </p>
                                 )}
                             </div>
@@ -3008,7 +2858,7 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                             </Button>
                             <Button
                                 variant={waitlistConfirm?.action === 'remove' ? 'destructive' : 'default'}
-                                disabled={waitlistAction !== null || (waitlistConfirm?.action === 'notify' && Boolean(waitlistNotifyPreview?.blocker))}
+                                disabled={waitlistAction !== null || Boolean(notifyPreview?.blocker)}
                                 onClick={() => void confirmWaitlistAction()}
                             >
                                 {waitlistConfirm?.action === 'notify' ? 'Notify' : 'Remove'}
@@ -3020,15 +2870,7 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                 {/* Order Details Dialog with Tabs */}
                 <Dialog
                     open={isDialogOpen}
-                    onOpenChange={(open) => {
-                        setIsDialogOpen(open);
-                        if (!open) {
-                            setSelectedOrderDetail(null);
-                            setSelectedTicketIds(new Set());
-                            setPartialAmount('');
-                            setRefundError(null);
-                        }
-                    }}
+                    onOpenChange={(open) => { if (!open) closeOrder(); }}
                 >
                     <DialogContent className="sm:max-w-lg max-h-[calc(100dvh-2rem)] sm:max-h-[85dvh] overflow-y-auto">
                         {detailOrder && (
@@ -3501,8 +3343,6 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                                                             (refundType === 'tickets' && selectedTicketIds.size === 0)
                                                         }
                                                         onClick={async () => {
-                                                            const readRevision = sessionRevision;
-                                                            const isCurrentSession = () => readRevision === getAuthSessionRevision() && mountedRef.current;
                                                             if (!isCurrentSession()) return;
                                                             if (!selectedOrder || !selectedOrderDetail) {
                                                                 return;
@@ -3532,9 +3372,7 @@ function OrdersPageBody({ initialData: incomingSeed, sessionRevision }: { initia
                                                                             : o
                                                                     )
                                                                 );
-                                                                setSelectedTicketIds(new Set());
-                                                                setPartialAmount('');
-                                                                setIsDialogOpen(false);
+                                                                closeOrder();
                                                             } catch (err) {
                                                                 if (!isCurrentSession()) return;
                                                                 if (isStripeBalanceTopUpRequiredError(err)) {

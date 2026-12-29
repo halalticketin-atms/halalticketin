@@ -1,5 +1,6 @@
 'use client';
 
+import { getCookieDomains } from '@/lib/cookie-domains';
 import { teardownMetaPixel } from '@/lib/meta-pixel';
 import { isFramedCheckout, readBrowserConsentPreferences } from '@/lib/consent';
 import { updateGoogleTagConsent } from '@/lib/marketing-tracking/google-tag';
@@ -31,24 +32,6 @@ const getCookieNames = () => {
             .map((cookie) => cookie.trim().split('=')[0])
             .filter(Boolean);
     } catch { return []; }
-};
-
-const getCookieDomains = () => {
-    if (typeof window === 'undefined') {
-        return [null];
-    }
-
-    const hostname = window.location.hostname;
-    const labels = hostname.split('.').filter(Boolean);
-    const registrableDomain = labels.length >= 2 ? labels.slice(-2).join('.') : hostname;
-
-    return Array.from(new Set([
-        null,
-        hostname,
-        `.${hostname}`,
-        registrableDomain,
-        `.${registrableDomain}`,
-    ]));
 };
 
 const deleteCookiesByPrefix = (prefixes: string[]) => {

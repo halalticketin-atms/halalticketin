@@ -36,15 +36,13 @@ import { fetchEventDetails, listOrganizerEvents, type EventRecord } from '@/lib/
 import { buildDraftFromEventRecord } from '@/lib/ticket-mappers';
 import { getUserFriendlyMessage } from '@/lib/notifications';
 import { cn } from '@/lib/utils';
-import { getSafeTimeZone } from '@/lib/timezone';
+import { createEventDateFormatter } from '@/lib/timezone';
 
 // Lazy load the dialog to reduce initial bundle size
 const CreateOrganizerDialog = dynamic(
   () => import('@/components/auth/CreateOrganizerDialog').then(m => ({ default: m.CreateOrganizerDialog })),
   { ssr: false }
 );
-
-type DraftSource = 'ai' | 'clone' | 'draft';
 
 interface ActionTileProps {
   title: string;
@@ -118,6 +116,158 @@ function ActionTile({ title, description, icon: Icon, iconClassName, iconBare, b
   );
 }
 
+const resetCloneDraft = (draft: DraftEventInitial): DraftEventInitial => {
+  const baseTime = Date.now();
+  const makeTempId = (index: number) => `temp-${baseTime}-${index}-${Math.random().toString(36).slice(2, 8)}`;
+
+  return {
+    ...draft,
+    eventId: undefined,
+    eventStatus: undefined,
+    formData: draft.formData
+      ? {
+        ...draft.formData,
+        accessCodeEnabled: false,
+        accessCode: '',
+      }
+      : draft.formData,
+    tickets: draft.tickets?.map((ticket, index) => ({
+      ...ticket,
+      id: makeTempId(index),
+    })),
+    promoCodes: draft.promoCodes?.map((promo, index) => ({
+      ...promo,
+      id: makeTempId(index + 1000),
+    })),
+  };
+};
+
+const eventDate = createEventDateFormatter({ dateStyle: 'long', timeStyle: 'short' });
+const draftDate = new Intl.DateTimeFormat('en-GB', { dateStyle: 'long', timeStyle: 'short' });
+
+function formatDraftDate(value: string | null | undefined, formatter: Intl.DateTimeFormat) {
+  const date = value ? new Date(value) : null;
+  return date && !Number.isNaN(date.getTime()) ? formatter.format(date) : 'Date TBD';
+}
+
+function EventPicker({ source, organizerId, open, onOpenChange }: {
+  source: 'clone' | 'draft';
+  organizerId: string | null;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const router = useRouter();
+  const cloning = source === 'clone';
+  const [events, setEvents] = useState<EventRecord[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open || !organizerId) {
+      if (!open) setError(null);
+      return;
+    }
+
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    listOrganizerEvents(organizerId, cloning ? undefined : { status: 'draft' })
+      .then(({ events }) => {
+        if (!cancelled) setEvents(cloning ? events.filter(event => event.status !== 'draft') : events);
+      })
+      .catch(error => {
+        const fallback = cloning ? 'Unable to load events right now.' : 'Unable to load drafts right now.';
+        if (!cancelled) setError(getUserFriendlyMessage(error) || fallback);
+      })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [open, organizerId, cloning]);
+
+  const selectEvent = async (event: EventRecord) => {
+    if (!event.id) return;
+    setSelectedId(event.id);
+    try {
+      const response = await fetchEventDetails(event.id);
+      let draft = buildDraftFromEventRecord(response.event, response.tickets);
+      if (cloning) {
+        draft = resetCloneDraft(draft);
+        if (draft.formData) {
+          draft.formData.title = `Copy of ${draft.formData.title || event.title || 'Untitled Event'}`;
+        }
+      }
+      savePendingDraft({
+        source,
+        draft,
+        meta: {
+          label: `${cloning ? 'Cloned' : 'Draft'} · ${event.title ?? 'Untitled event'}`,
+          description: event.startDatetime
+            ? formatDraftDate(event.startDatetime, eventDate(event.timezone))
+            : cloning ? undefined : 'Saved draft',
+          key: event.id,
+        },
+      });
+      router.push(`/events/create?source=${source}`);
+      onOpenChange(false);
+    } catch (error) {
+      const fallback = cloning ? 'Unable to clone this event.' : 'Unable to load this draft.';
+      setError(getUserFriendlyMessage(error) || fallback);
+    } finally {
+      setSelectedId(null);
+    }
+  };
+
+  const noun = cloning ? 'events' : 'drafts';
+  const action = cloning ? 'Use this event' : 'Continue draft';
+  const busy = cloning ? 'Creating copy…' : 'Loading…';
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent className="w-full sm:max-w-md">
+        <SheetHeader>
+          <SheetTitle>{cloning ? 'Use a previous event' : 'Continue a draft'}</SheetTitle>
+          <SheetDescription>
+            {cloning ? 'Copy all of the structure from one of your events.' : 'Resume a saved draft right inside the wizard.'}
+          </SheetDescription>
+        </SheetHeader>
+        <div className="flex-1 overflow-y-auto space-y-3 p-2">
+          {!organizerId ? (
+            <p className="text-sm text-muted-foreground text-center">Select or create an organiser to view {noun}.</p>
+          ) : loading ? (
+            <p className="text-sm text-muted-foreground text-center">Loading {noun}…</p>
+          ) : events.length === 0 ? (
+            <p className="text-sm text-muted-foreground text-center">
+              {cloning ? 'No events available yet.' : 'No drafts saved yet.'}
+            </p>
+          ) : (
+            events.map(event => (
+              <Card key={event.id} className="border-border/60">
+                <CardContent className="flex flex-col gap-3 p-4">
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="font-semibold">{event.title ?? 'Untitled event'}</p>
+                      <Badge variant="secondary" className="text-xs capitalize">{event.status}</Badge>
+                    </div>
+                    <p className="text-sm text-muted-foreground mt-1 line-clamp-2">
+                      {event.description?.trim() || (cloning ? 'No description.' : 'No description yet.')}
+                    </p>
+                    <p className="text-xs text-muted-foreground mt-1">
+                      {cloning ? formatDraftDate(event.startDatetime, eventDate(event.timezone)) : formatDraftDate(event.updatedAt, draftDate)}
+                    </p>
+                  </div>
+                  <Button variant="outline" disabled={selectedId === event.id} onClick={() => selectEvent(event)}>
+                    {selectedId === event.id ? busy : action}
+                  </Button>
+                </CardContent>
+              </Card>
+            ))
+          )}
+          {error && <p className="text-sm text-destructive text-center">{error}</p>}
+        </div>
+      </SheetContent>
+    </Sheet>
+  );
+}
+
 function NewEventChooserPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -128,16 +278,6 @@ function NewEventChooserPageContent() {
   const currentOrganizer = organizers.find(o => o.id === activeOrganizerId);
   const [cloneOpen, setCloneOpen] = useState(false);
   const [draftOpen, setDraftOpen] = useState(false);
-  const [draftEvents, setDraftEvents] = useState<EventRecord[]>([]);
-  const [draftsLoading, setDraftsLoading] = useState(false);
-  const [draftsError, setDraftsError] = useState<string | null>(null);
-  const [selectedDraftId, setSelectedDraftId] = useState<string | null>(null);
-
-  // Clone events state
-  const [cloneEvents, setCloneEvents] = useState<EventRecord[]>([]);
-  const [cloneLoading, setCloneLoading] = useState(false);
-  const [cloneError, setCloneError] = useState<string | null>(null);
-  const [selectedCloneId, setSelectedCloneId] = useState<string | null>(null);
 
   // Auth gating dialog
   const [createOrgOpen, setCreateOrgOpen] = useState(false);
@@ -232,175 +372,6 @@ function NewEventChooserPageContent() {
     [router, gatedAction],
   );
 
-  useEffect(() => {
-    if (!draftOpen || !activeOrganizerId) {
-      if (!draftOpen) {
-        setDraftsError(null);
-      }
-      return;
-    }
-
-    let cancelled = false;
-    const loadDrafts = async () => {
-      setDraftsLoading(true);
-      setDraftsError(null);
-      try {
-        const response = await listOrganizerEvents(activeOrganizerId, { status: 'draft' });
-        if (!cancelled) {
-          setDraftEvents(response.events);
-        }
-      } catch (error) {
-        if (!cancelled) {
-          const message = getUserFriendlyMessage(error) || 'Unable to load drafts right now.';
-          setDraftsError(message);
-        }
-      } finally {
-        if (!cancelled) {
-          setDraftsLoading(false);
-        }
-      }
-    };
-
-    void loadDrafts();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [activeOrganizerId, draftOpen]);
-
-  // Load cloneable events when clone sheet opens
-  useEffect(() => {
-    if (!cloneOpen || !activeOrganizerId) {
-      if (!cloneOpen) {
-        setCloneError(null);
-      }
-      return;
-    }
-
-    let cancelled = false;
-    const loadCloneEvents = async () => {
-      setCloneLoading(true);
-      setCloneError(null);
-      try {
-        // Fetch all non-draft events (active, published, past, cancelled)
-        const response = await listOrganizerEvents(activeOrganizerId);
-        if (!cancelled) {
-          // Filter out drafts - show only published/active/past events
-          const nonDraftEvents = response.events.filter(e => e.status !== 'draft');
-          setCloneEvents(nonDraftEvents);
-        }
-      } catch (error) {
-        if (!cancelled) {
-          const message = getUserFriendlyMessage(error) || 'Unable to load events right now.';
-          setCloneError(message);
-        }
-      } finally {
-        if (!cancelled) {
-          setCloneLoading(false);
-        }
-      }
-    };
-
-    void loadCloneEvents();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [activeOrganizerId, cloneOpen]);
-
-  const formatDraftDate = (value?: string | null, timeZone?: string) => {
-    if (!value) return 'Date TBD';
-    const parsed = new Date(value);
-    if (Number.isNaN(parsed.getTime())) return 'Date TBD';
-    return parsed.toLocaleString('en-GB', {
-      dateStyle: 'long',
-      timeStyle: 'short',
-      timeZone,
-    });
-  };
-
-  const handOffDraft = (source: DraftSource, draft: DraftEventInitial, meta: { label: string; description?: string; key?: string }) => {
-    savePendingDraft({
-      source,
-      draft,
-      meta,
-    });
-    router.push(`/events/create?source=${source}`);
-  };
-
-  const resetCloneDraft = (draft: DraftEventInitial): DraftEventInitial => {
-    const baseTime = Date.now();
-    const makeTempId = (index: number) => `temp-${baseTime}-${index}-${Math.random().toString(36).slice(2, 8)}`;
-
-    return {
-      ...draft,
-      eventId: undefined,
-      eventStatus: undefined,
-      formData: draft.formData
-        ? {
-          ...draft.formData,
-          accessCodeEnabled: false,
-          accessCode: '',
-        }
-        : draft.formData,
-      tickets: draft.tickets?.map((ticket, index) => ({
-        ...ticket,
-        id: makeTempId(index),
-      })),
-      promoCodes: draft.promoCodes?.map((promo, index) => ({
-        ...promo,
-        id: makeTempId(index + 1000),
-      })),
-    };
-  };
-
-  const handleClone = async (event: EventRecord) => {
-    if (!event.id) return;
-    setSelectedCloneId(event.id);
-    try {
-      const response = await fetchEventDetails(event.id);
-      let draft = buildDraftFromEventRecord(response.event, response.tickets);
-      draft = resetCloneDraft(draft);
-
-      // Prefix the title with "Copy of"
-      if (draft.formData) {
-        draft.formData.title = `Copy of ${draft.formData.title || event.title || 'Untitled Event'}`;
-      }
-
-      handOffDraft('clone', draft, {
-        label: `Cloned · ${event.title ?? 'Untitled event'}`,
-        description: event.startDatetime ? formatDraftDate(event.startDatetime, getSafeTimeZone(event.timezone)) : undefined,
-        key: event.id,
-      });
-      setCloneOpen(false);
-    } catch (error) {
-      const message = getUserFriendlyMessage(error) || 'Unable to clone this event.';
-      setCloneError(message);
-    } finally {
-      setSelectedCloneId(null);
-    }
-  };
-
-  const handleDraftContinue = async (event: EventRecord) => {
-    if (!event.id) return;
-    setSelectedDraftId(event.id);
-    try {
-      const response = await fetchEventDetails(event.id);
-      const draft = buildDraftFromEventRecord(response.event, response.tickets);
-      handOffDraft('draft', draft, {
-        label: `Draft · ${event.title ?? 'Untitled event'}`,
-        description: event.startDatetime ? formatDraftDate(event.startDatetime, getSafeTimeZone(event.timezone)) : 'Saved draft',
-        key: event.id,
-      });
-      setDraftOpen(false);
-    } catch (error) {
-      const message = getUserFriendlyMessage(error) || 'Unable to load this draft.';
-      setDraftsError(message);
-    } finally {
-      setSelectedDraftId(null);
-    }
-  };
-
   return (
     <>
       <div className="min-h-screen bg-background flex flex-col items-center justify-center p-6 md:p-10">
@@ -470,109 +441,8 @@ function NewEventChooserPageContent() {
         </div>
       </div>
 
-      {/* Clone previous event */}
-      <Sheet open={cloneOpen} onOpenChange={setCloneOpen}>
-        <SheetContent className="w-full sm:max-w-md">
-          <SheetHeader>
-            <SheetTitle>Use a previous event</SheetTitle>
-            <SheetDescription>Copy all of the structure from one of your events.</SheetDescription>
-          </SheetHeader>
-          <div className="flex-1 overflow-y-auto space-y-3 p-2">
-            {!activeOrganizerId ? (
-              <p className="text-sm text-muted-foreground text-center">
-                Select or create an organiser to view events.
-              </p>
-            ) : cloneLoading ? (
-              <p className="text-sm text-muted-foreground text-center">Loading events…</p>
-            ) : cloneEvents.length === 0 ? (
-              <p className="text-sm text-muted-foreground text-center">No events available yet.</p>
-            ) : (
-              cloneEvents.map((event) => (
-                <Card key={event.id} className="border-border/60">
-                  <CardContent className="flex flex-col gap-3 p-4">
-                    <div>
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="font-semibold">{event.title ?? 'Untitled event'}</p>
-                        <Badge variant="secondary" className="text-xs capitalize">
-                          {event.status}
-                        </Badge>
-                      </div>
-                      <p className="text-sm text-muted-foreground mt-1 line-clamp-2">
-                        {event.description?.trim() || 'No description.'}
-                      </p>
-                      <p className="text-xs text-muted-foreground mt-1">
-                        {formatDraftDate(event.startDatetime, getSafeTimeZone(event.timezone))}
-                      </p>
-                    </div>
-                    <Button
-                      variant="outline"
-                      disabled={selectedCloneId === event.id}
-                      onClick={() => handleClone(event)}
-                    >
-                      {selectedCloneId === event.id ? 'Creating copy…' : 'Use this event'}
-                    </Button>
-                  </CardContent>
-                </Card>
-              ))
-            )}
-            {cloneError ? (
-              <p className="text-sm text-destructive text-center">{cloneError}</p>
-            ) : null}
-          </div>
-        </SheetContent>
-      </Sheet>
-
-      {/* Draft picker */}
-      <Sheet open={draftOpen} onOpenChange={setDraftOpen}>
-        <SheetContent className="w-full sm:max-w-md">
-          <SheetHeader>
-            <SheetTitle>Continue a draft</SheetTitle>
-            <SheetDescription>Resume a saved draft right inside the wizard.</SheetDescription>
-          </SheetHeader>
-          <div className="flex-1 overflow-y-auto space-y-3 p-2">
-            {!activeOrganizerId ? (
-              <p className="text-sm text-muted-foreground text-center">
-                Select or create an organiser to view drafts.
-              </p>
-            ) : draftsLoading ? (
-              <p className="text-sm text-muted-foreground text-center">Loading drafts…</p>
-            ) : draftEvents.length === 0 ? (
-              <p className="text-sm text-muted-foreground text-center">No drafts saved yet.</p>
-            ) : (
-              draftEvents.map((event) => (
-                <Card key={event.id} className="border-border/60">
-                  <CardContent className="flex flex-col gap-3 p-4">
-                    <div>
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="font-semibold">{event.title ?? 'Untitled event'}</p>
-                        <Badge variant="secondary" className="text-xs capitalize">
-                          {event.status}
-                        </Badge>
-                      </div>
-                      <p className="text-sm text-muted-foreground mt-1 line-clamp-2">
-                        {event.description?.trim() || 'No description yet.'}
-                      </p>
-                      <p className="text-xs text-muted-foreground mt-1">
-                        {formatDraftDate(event.updatedAt)}
-                      </p>
-                    </div>
-                    <Button
-                      variant="outline"
-                      disabled={selectedDraftId === event.id}
-                      onClick={() => handleDraftContinue(event)}
-                    >
-                      {selectedDraftId === event.id ? 'Loading…' : 'Continue draft'}
-                    </Button>
-                  </CardContent>
-                </Card>
-              ))
-            )}
-            {draftsError ? (
-              <p className="text-sm text-destructive text-center">{draftsError}</p>
-            ) : null}
-          </div>
-        </SheetContent>
-      </Sheet>
+      <EventPicker source="clone" organizerId={activeOrganizerId} open={cloneOpen} onOpenChange={setCloneOpen} />
+      <EventPicker source="draft" organizerId={activeOrganizerId} open={draftOpen} onOpenChange={setDraftOpen} />
 
       {/* Auth gating dialog */}
 

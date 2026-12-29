@@ -1,15 +1,20 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getOrderStatus, handleCheckout, type CheckoutRequest } from './checkout-api';
+import { handleCheckout, type CheckoutRequest } from './checkout-api';
 
 const request: CheckoutRequest = { items: [{ ticketTypeId: 'fixture-ticket', quantity: 1 }], attendeeName: 'Fixture buyer', attendeeEmail: 'fixture@example.test', attendeeGender: 'male' };
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe('embed checkout redirects with mocked purchases', () => {
-    it('paid embed checkout redirects the parent and leaves the iframe location alone', async () => {
+    it('paid embed checkout redirects only the parent even when storage is blocked', async () => {
         const parent = { location: { href: 'https://host.example.test' } };
         const frame = { location: { href: 'https://embed.example.test' }, top: parent };
         vi.stubGlobal('window', frame);
+        vi.stubGlobal('sessionStorage', undefined);
+        Object.defineProperty(globalThis, 'sessionStorage', {
+            configurable: true,
+            get() { throw new DOMException('Storage blocked', 'SecurityError'); },
+        });
         vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ success: true, orderId: 'fixture-order', checkoutUrl: 'https://checkout.example.test/session' }) }));
         await handleCheckout('fixture-event', request, { redirectTarget: 'top' });
         expect(parent.location.href).toBe('https://checkout.example.test/session');
@@ -44,17 +49,6 @@ describe('embed checkout redirects with mocked purchases', () => {
         expect(fetchMock).toHaveBeenCalledWith(
             'http://localhost:3001/api/v1/events/fixture-event/checkout/session',
             expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer signed-buyer' }) }),
-        );
-    });
-    it('sends checkout access in an authorization header', async () => {
-        const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ orderId: 'fixture-order' }) });
-        vi.stubGlobal('fetch', fetchMock);
-
-        await getOrderStatus('fixture-order', 'signed-access', 'cs_123');
-
-        expect(fetchMock).toHaveBeenCalledWith(
-            'http://localhost:3001/api/v1/orders/fixture-order/status',
-            { headers: { Authorization: 'Bearer signed-access' } },
         );
     });
 });

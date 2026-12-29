@@ -149,13 +149,11 @@ import {
 } from '@/components/ui/dialog';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const isSavedTicketId = (id: string) => UUID_REGEX.test(id);
 
 type SubStepConfig = { id: string; label: string };
 type MainStepConfig = {
     id: number;
     title: string;
-    description: string;
     icon: typeof FileText;
     subSteps: SubStepConfig[];
     accent?: 'gold';
@@ -165,7 +163,6 @@ export const mainSteps: MainStepConfig[] = [
     {
         id: 1,
         title: 'Event Details',
-        description: 'Title, description & image',
         icon: FileText,
         subSteps: [
             { id: 'title', label: 'Title & Category' },
@@ -177,7 +174,6 @@ export const mainSteps: MainStepConfig[] = [
     {
         id: 2,
         title: 'Schedule',
-        description: 'Date & time',
         icon: Calendar,
         subSteps: [
             { id: 'date', label: 'Date Selection' },
@@ -187,7 +183,6 @@ export const mainSteps: MainStepConfig[] = [
     {
         id: 3,
         title: 'Venue',
-        description: 'Location & venue',
         icon: MapPin,
         subSteps: [
             { id: 'location', label: 'Location' },
@@ -196,7 +191,6 @@ export const mainSteps: MainStepConfig[] = [
     {
         id: 4,
         title: 'Tickets',
-        description: 'Pricing & availability',
         icon: Ticket,
         subSteps: [
             { id: 'currency', label: 'Currency' },
@@ -210,7 +204,6 @@ export const mainSteps: MainStepConfig[] = [
     {
         id: 5,
         title: 'Sponsorship',
-        description: 'Partner sponsorship',
         icon: Handshake,
         subSteps: [
             { id: 'sponsorship', label: 'Sponsorship' },
@@ -220,7 +213,6 @@ export const mainSteps: MainStepConfig[] = [
     {
         id: 6,
         title: 'Embed',
-        description: 'Website integration',
         icon: Code,
         subSteps: [
             { id: 'widget', label: 'Checkout Widget' },
@@ -235,14 +227,6 @@ export const mainSteps: MainStepConfig[] = [
 export const resolveDraftStep = (draft?: Pick<DraftEventInitial, 'currentStep' | 'currentSubStep'>) =>
     mainSteps.find((step) => step.subSteps.some((sub) => sub.id === draft?.currentSubStep))?.id
     ?? draft?.currentStep;
-
-// Legacy steps array for backwards compatibility with existing logic
-export const steps = mainSteps.map(step => ({
-    id: step.id,
-    title: step.title,
-    description: step.description,
-    icon: step.icon,
-}));
 
 const refundPolicyOptions = [
     { value: 'No refunds within a week', label: 'No refunds within a week' },
@@ -265,6 +249,16 @@ async function dataUrlToFile(dataUrl: string, fallbackName: string): Promise<Fil
     const extension = mimeType.split('/')[1] || 'png';
     return new File([blob], `${fallbackName}.${extension}`, { type: mimeType });
 }
+
+const salesWindowFields = [
+    { date: 'salesStart', time: 'salesStartTime', label: 'Start' },
+    { date: 'salesEnd', time: 'salesEndTime', label: 'End' },
+] as const;
+
+const promoWindowFields = [
+    { date: 'validFrom', time: 'validFromTime', label: 'Valid From', placeholder: 'start' },
+    { date: 'validUntil', time: 'validUntilTime', label: 'Valid Until', placeholder: 'end' },
+] as const;
 
 type TicketFieldErrors = {
     name?: string;
@@ -331,7 +325,15 @@ type PromoFieldErrors = {
     discountType?: string;
 };
 
-const isUuid = (value: string | undefined | null) => (value ? UUID_REGEX.test(value) : false);
+const isUuid = (value: string | undefined | null) => !!value && UUID_REGEX.test(value);
+
+function clearRowError<T extends object>(rows: Record<string, T>, id: string, field?: keyof T) {
+    if (!rows[id]) return rows;
+    const next = { ...rows };
+    if (field) next[id] = { ...rows[id], [field]: undefined };
+    if (!field || !Object.values(next[id]).some(Boolean)) delete next[id];
+    return next;
+}
 
 const mapPromoTicketTypeIds = (
     promoCodes: DraftPromoCode[],
@@ -350,9 +352,12 @@ const mapPromoTicketTypeIds = (
             .map((id) => ticketIdMap.get(id) ?? id)
             .filter((id): id is string => isUuid(id));
         const uniqueIds = Array.from(new Set(mappedIds));
+        if (uniqueIds.length === promo.applicableTicketTypeIds.length &&
+            uniqueIds.every((id, index) => id === promo.applicableTicketTypeIds?.[index])) return promo;
 
         return {
             ...promo,
+            edited: true,
             applicableTicketTypeIds: uniqueIds.length > 0 ? uniqueIds : null,
         };
     });
@@ -617,6 +622,18 @@ const mergeTicketNameErrors = (
 
     return next;
 };
+
+function mapFieldError(errors: Record<string, string>, field: string, message: string) {
+    if (field === 'startDatetime') {
+        errors.date = message;
+        errors.startTime = message;
+    } else if (field === 'endDatetime') {
+        errors.endDate = message;
+        errors.endTime = message;
+    } else {
+        errors[field] = message;
+    }
+}
 
 const deriveFieldErrorsFromMessages = (errors: string[]) => {
     const mapped: Record<string, string> = {};
@@ -896,7 +913,7 @@ export function EventWizard({
         removePromoCode: removePromoCodeBase,
         nextStep,
         progressPercentage,
-    } = useEventDraft(initialDraft && { ...initialDraft, currentStep: resolveDraftStep(initialDraft) }, steps.length);
+    } = useEventDraft(initialDraft && { ...initialDraft, currentStep: resolveDraftStep(initialDraft) }, mainSteps.length);
 
     // In-page section navigation state (former sub-steps are now anchored sections)
     const [activeSection, setActiveSection] = useState<string>(
@@ -928,24 +945,13 @@ export function EventWizard({
         [currentStep, formData, persistedLocation, tickets]
     );
 
-    // Current step's sections for the section navs
-    const currentSections = useMemo(
-        () => currentMainStep.subSteps.map(sub => ({
-            id: sub.id,
-            label: sub.label,
-        })),
-        [currentMainStep.subSteps]
-    );
+    const currentSections = currentMainStep.subSteps;
 
     // SectionNavSidebar renders nothing for single-section steps, so the sticky
     // footer's left inset must shrink to just the main step rail to stay aligned
     const hasSectionRail = currentSections.length >= 2;
 
     // Navigation handlers
-    const handleMainStepClick = useCallback((stepId: number) => {
-        setCurrentStep(stepId);
-    }, [setCurrentStep]);
-
     const scrollToSection = useCallback((sectionId: string) => {
         document.getElementById(`section-${sectionId}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, []);
@@ -968,11 +974,6 @@ export function EventWizard({
             navigateToStepWithSubStep(target.step, target.section);
         }
     }, [navigateToStepWithSubStep]);
-
-    // Continue/Back move between the five main pages
-    const handleContinue = useCallback(() => {
-        nextStep();
-    }, [nextStep]);
 
     const handleBack = useCallback(() => {
         setCurrentStep(currentStep - 1);
@@ -1031,6 +1032,9 @@ export function EventWizard({
     const [bannerFile, setBannerFile] = useState<File | null>(null);
     const [bannerWasRemoved, setBannerWasRemoved] = useState(false);
     const bannerInputRef = useRef<HTMLInputElement>(null);
+    const [hasExistingAccessCode, setHasExistingAccessCode] = useState<boolean>(
+        initialDraft?.formData?.accessCodeEnabled ?? false,
+    );
     const hasCurrencyUserOverrideRef = useRef(false);
     const saveDraftPromiseRef = useRef<Promise<string | null> | null>(null);
 
@@ -1118,26 +1122,11 @@ export function EventWizard({
         };
     }, [bannerFile, bannerWasRemoved, initialDraft?.formData?.bannerImageDataUrl]);
 
-    // Location coordinates for map display
-    const [locationCoords, setLocationCoords] = useState<{ lat: number; lon: number } | null>(null);
+    const { latitude, longitude } = formData;
+    const locationCoords = Number.isFinite(latitude) && Number.isFinite(longitude)
+        ? { lat: latitude as number, lon: longitude as number }
+        : null;
     const [isCustomRefundPolicy, setIsCustomRefundPolicy] = useState(false);
-
-    useEffect(() => {
-        const lat = formData.latitude;
-        const lon = formData.longitude;
-        const hasCoords = Number.isFinite(lat) && Number.isFinite(lon);
-
-        if (!hasCoords) {
-            if (locationCoords) {
-                setLocationCoords(null);
-            }
-            return;
-        }
-
-        if (!locationCoords || locationCoords.lat !== lat || locationCoords.lon !== lon) {
-            setLocationCoords({ lat: lat as number, lon: lon as number });
-        }
-    }, [formData.latitude, formData.longitude, locationCoords]);
 
     const router = useRouter();
     const pathname = usePathname();
@@ -1179,19 +1168,12 @@ export function EventWizard({
         }
     }, [mode, eventId, router, currentStep]);
 
-    const [hasExistingAccessCode, setHasExistingAccessCode] = useState<boolean>(
-        initialDraft?.formData?.accessCodeEnabled ?? false,
-    );
-    const lastSavedTicketPayloadRef = useRef<string | null>(
+    const [initialTicketPayload] = useState(() =>
         mode === 'edit' && !recoveryNotice
-            ? serializeTicketPayloadsForSave(
-                tickets,
-                formData.currency,
-                formData.timezone,
-                initialDraft?.eventId ?? null,
-            )
+            ? serializeTicketPayloadsForSave(tickets, formData.currency, formData.timezone, initialDraft?.eventId)
             : null,
     );
+    const lastSavedTicketPayloadRef = useRef(initialTicketPayload);
     const lastSavedWaitlistEnabledRef = useRef(
         persistedWaitlistEnabled ?? initialDraft?.formData?.waitlistEnabled ?? false,
     );
@@ -1204,9 +1186,7 @@ export function EventWizard({
     }, [eventId, initialDraft?.eventId]);
     const [isSaving, setIsSaving] = useState(false);
     const [isPublishing, setIsPublishing] = useState(false);
-    const [, setActionMessage] = useState<string | null>(null);
     const [actionError, setActionError] = useState<string | null>(null);
-    const [, setPublishErrors] = useState<string[]>([]);
     const [isNavigatingToOrganizerSettings, setIsNavigatingToOrganizerSettings] = useState(false);
     const [hasOrganizerContactPublishBlocker, setHasOrganizerContactPublishBlocker] = useState(false);
     const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -1494,7 +1474,7 @@ export function EventWizard({
     );
     const removeTicket = useCallback(
         (id: string) => {
-            if (isSavedTicketId(id)) {
+            if (isUuid(id)) {
                 setTicketArchiveConfirmId(id);
                 return;
             }
@@ -1509,29 +1489,7 @@ export function EventWizard({
     }, [clearFieldErrors, removeDonationTicketBase]);
 
     const clearTicketError = useCallback((id: string, field?: keyof TicketFieldErrors) => {
-        setTicketErrors((prev) => {
-            if (!prev[id]) {
-                return prev;
-            }
-
-            if (!field) {
-                const next = { ...prev };
-                delete next[id];
-                return next;
-            }
-
-            const next = {
-                ...prev,
-                [id]: { ...prev[id], [field]: undefined },
-            };
-
-            if (Object.values(next[id]).every((value) => !value)) {
-                delete next[id];
-                return next;
-            }
-
-            return next;
-        });
+        setTicketErrors(prev => clearRowError(prev, id, field));
     }, []);
 
     const donationTicket = useMemo(
@@ -1541,6 +1499,10 @@ export function EventWizard({
     const regularTickets = useMemo(
         () => tickets.filter((ticket) => ticket.type !== 'donation'),
         [tickets],
+    );
+    const hiddenTickets = useMemo(
+        () => regularTickets.filter(ticket => ticket.visibility === 'hidden'),
+        [regularTickets],
     );
 
     useEffect(() => {
@@ -1648,29 +1610,7 @@ export function EventWizard({
     }, [ticketErrorIds]);
 
     const clearPromoError = useCallback((id: string, field?: keyof PromoFieldErrors) => {
-        setPromoErrors((prev) => {
-            if (!prev[id]) {
-                return prev;
-            }
-
-            if (!field) {
-                const next = { ...prev };
-                delete next[id];
-                return next;
-            }
-
-            const next = {
-                ...prev,
-                [id]: { ...prev[id], [field]: undefined },
-            };
-
-            if (Object.values(next[id]).every((value) => !value)) {
-                delete next[id];
-                return next;
-            }
-
-            return next;
-        });
+        setPromoErrors(prev => clearRowError(prev, id, field));
     }, []);
 
     const updatePromoCode = useCallback(
@@ -1697,12 +1637,25 @@ export function EventWizard({
         addPromoCodeBase();
     }, [addPromoCodeBase, promoLimitReached]);
 
+    // Missing rows can mean a failed load or a code added in another tab. Only an explicit removal authorises deletion.
+    const [removedPromos, setRemovedPromos] = useState<NonNullable<DraftEventInitial['removedPromos']>>(() =>
+        mode === 'edit' && recoveryNotice && Array.isArray(initialDraft?.removedPromos)
+            ? initialDraft.removedPromos.filter(row => isUuid(row?.id) && !!row.updatedAt)
+            : [],
+    );
     const removePromoCode = useCallback(
-        (id: string) => {
+        ({ id, saved }: DraftPromoCode) => {
+            if (eventId && isUuid(id)) {
+                if (!saved?.updatedAt) {
+                    setActionError('Reopen the event to load the latest promo codes before removing one.');
+                    return;
+                }
+                setRemovedPromos(rows => [...rows, { id, updatedAt: saved.updatedAt }]);
+            }
             removePromoCodeBase(id);
             clearPromoError(id);
         },
-        [clearPromoError, removePromoCodeBase],
+        [clearPromoError, eventId, removePromoCodeBase],
     );
 
     const handleFieldChange = useCallback(
@@ -1736,29 +1689,29 @@ export function EventWizard({
     }, [serverUpdatedAt]);
 
     useEffect(() => {
-        const nextHasUnsavedChanges = serializedDraft !== lastSavedSnapshotRef.current;
+        const nextHasUnsavedChanges = removedPromos.length > 0 || serializedDraft !== lastSavedSnapshotRef.current;
         hasUnsavedChangesRef.current = nextHasUnsavedChanges;
         setHasUnsavedChanges(nextHasUnsavedChanges);
-    }, [serializedDraft]);
+    }, [serializedDraft, removedPromos]);
 
     const persistEditRecovery = useCallback((options?: {
         eventId?: string | null;
         tickets?: DraftTicketType[];
         promoCodes?: DraftPromoCode[];
+        removedPromos?: DraftEventInitial['removedPromos'];
         savedAt?: number;
         force?: boolean;
     }) => {
         const snapshotEventId = options?.eventId ?? eventId;
+        if (mode !== 'edit' || !snapshotEventId) return;
+
         const snapshotTickets = options?.tickets ?? tickets;
         const snapshotPromoCodes = options?.promoCodes ?? promoCodes;
-        const snapshot = JSON.stringify({
-            formData,
-            tickets: snapshotTickets,
-            promoCodes: snapshotPromoCodes,
-        });
-        const isDirty = snapshot !== lastSavedSnapshotRef.current;
-        if (mode !== 'edit' || !snapshotEventId || (!options?.force && !isDirty)) {
-            return;
+        if (!options?.force) {
+            const snapshot = options?.tickets || options?.promoCodes
+                ? JSON.stringify({ formData, tickets: snapshotTickets, promoCodes: snapshotPromoCodes })
+                : serializedDraft;
+            if (!removedPromos.length && snapshot === lastSavedSnapshotRef.current) return;
         }
 
         writeEventEditRecovery(snapshotEventId, {
@@ -1772,11 +1725,12 @@ export function EventWizard({
                 formData,
                 tickets: snapshotTickets,
                 promoCodes: snapshotPromoCodes,
+                removedPromos: options?.removedPromos ?? removedPromos,
                 currentStep,
                 currentSubStep: activeSection,
             },
         });
-    }, [activeSection, currentStep, eventId, eventStatus, formData, mode, promoCodes, tickets]);
+    }, [activeSection, currentStep, eventId, eventStatus, formData, mode, promoCodes, removedPromos, serializedDraft, tickets]);
 
     useEffect(() => {
         persistEditRecovery();
@@ -1821,6 +1775,7 @@ export function EventWizard({
                 promoCodes: snapshotPromoCodes,
             });
             lastSavedSnapshotRef.current = snapshot;
+            setRemovedPromos(rows => rows.length ? [] : rows);
             lastSavedWaitlistEnabledRef.current = snapshotFormData.waitlistEnabled;
             lastSavedCurrencyRef.current = snapshotFormData.currency;
             lastSavedTicketPayloadRef.current = serializeTicketPayloadsForSave(
@@ -1926,14 +1881,23 @@ export function EventWizard({
         };
     }, [hasUnsavedChanges]);
 
-    useEffect(() => {
-        if (hasUnsavedChanges) {
-            setActionMessage(null);
-        }
-    }, [hasUnsavedChanges]);
-
     const headerTitle = mode === 'edit' ? 'Edit Event' : 'Create New Event';
     const dashboardHref = activeOrganizerId ? buildDashboardPath(activeOrganizerId) : '/dashboard';
+
+    const validateForPublish = useCallback((showToast: boolean) => {
+        const { fieldErrors: errors, ticketErrors } = validatePublishForm(
+            formData, tickets, hasExistingAccessCode, persistedLocation,
+        );
+        setTicketErrors(ticketErrors);
+        if (!Object.keys(errors).length) return true;
+
+        setFieldErrors(errors);
+        goToStepForErrors(errors);
+        const message = Object.values(errors)[0];
+        setActionError(message);
+        if (showToast) toast.error(message);
+        return false;
+    }, [formData, tickets, hasExistingAccessCode, persistedLocation, goToStepForErrors]);
 
     const saveDraft = useCallback(
         async (options?: { silent?: boolean; blockOnPromoErrors?: boolean }) => {
@@ -1976,28 +1940,7 @@ export function EventWizard({
                     return null;
                 }
 
-                if (eventStatus === 'published') {
-                    const liveValidation = validatePublishForm(
-                        formData,
-                        tickets,
-                        hasExistingAccessCode,
-                        persistedLocation,
-                    );
-                    const liveFieldErrors = liveValidation.fieldErrors;
-                    setTicketErrors(liveValidation.ticketErrors);
-                    if (Object.keys(liveFieldErrors).length > 0) {
-                        setFieldErrors(liveFieldErrors);
-                        setPublishErrors([]);
-                        goToStepForErrors(liveFieldErrors);
-                        const errorMessage = Object.values(liveFieldErrors)[0]
-                            ?? 'Fix the highlighted fields before updating this event.';
-                        setActionError(errorMessage);
-                        if (!options?.silent) {
-                            toast.error(errorMessage);
-                        }
-                        return null;
-                    }
-                }
+                if (eventStatus === 'published' && !validateForPublish(!options?.silent)) return null;
 
                 // Invalidate any foreground read that began before or during this save.
                 saveGenerationRef.current += 1;
@@ -2005,13 +1948,13 @@ export function EventWizard({
                 setIsSaving(true);
                 setActionError(null);
                 setHasOrganizerContactPublishBlocker(false);
-                if (!options?.silent) {
-                    setActionMessage(null);
-                }
 
                 let persistedEventUpdatedAt: string | null = null;
                 let persistedEventId: string | null = eventId;
                 let eventWasPersisted = false;
+                let normalizedTickets = tickets;
+                let normalizedPromoCodes = promoCodes;
+                let pendingRemovals = removedPromos;
 
                 try {
                     const duplicateNameErrors = buildDuplicateTicketNameErrors(tickets);
@@ -2043,7 +1986,6 @@ export function EventWizard({
                         payload.bannerImageUrl = null;
                     }
                     let nextEventId = eventId;
-                    let normalizedTickets = tickets;
                     const ticketIdMap = new Map<string, string>();
                     let ticketsSavedBeforeEvent = false;
                     let ticketSavePlan: ReturnType<typeof getTicketSavePlan> | null = nextEventId
@@ -2060,7 +2002,6 @@ export function EventWizard({
                         targetEventId: string,
                         plan: ReturnType<typeof getTicketSavePlan>,
                     ) => {
-                        console.log('[DEBUG] Saving tickets for event:', targetEventId, 'payload:', plan.payloads);
                         const ticketResponse = await saveEventTickets(targetEventId, plan.payloads);
                         if (ticketResponse.tickets && ticketResponse.tickets.length > 0) {
                             normalizedTickets = mapTicketRecordsToDraft(ticketResponse.tickets, formData.timezone);
@@ -2117,7 +2058,6 @@ export function EventWizard({
                         setDraftEmbedSlug(response.event.slug ?? null);
                         setDraftEmbedStatus(response.event.status ?? 'draft');
                     } else {
-                        console.log('[DEBUG] Updating event:', nextEventId, 'with payload:', payload);
                         const response = await updateEventDraft(nextEventId, payload);
                         persistedEventId = nextEventId;
                         persistedEventUpdatedAt = response.event.updatedAt;
@@ -2148,7 +2088,6 @@ export function EventWizard({
                     }
 
                     // Save promo codes (only if we have a valid event ID)
-                    let normalizedPromoCodes = promoCodes;
                     if (ticketIdMap.size > 0) {
                         normalizedPromoCodes = mapPromoTicketTypeIds(promoCodes, ticketIdMap);
                         setPromoCodes(normalizedPromoCodes);
@@ -2203,11 +2142,24 @@ export function EventWizard({
                         navigateToStepWithSubStep(4, 'promoCodes');
                     }
 
-                    if (normalizedPromoCodes.length > 0 && isUuid(nextEventId) && !hasPromoValidationErrors) {
-                        const existingPromos = await fetchEventPromoCodes(nextEventId).catch(() => ({ promoCodes: [] }));
-                        const existingIds = new Set(existingPromos.promoCodes.map(p => p.id));
+                    if ((normalizedPromoCodes.length || removedPromos.length) && isUuid(nextEventId) && !hasPromoValidationErrors) {
+                        const existingPromos = await fetchEventPromoCodes(nextEventId);
+                        const savedPromos = new Map(existingPromos.promoCodes.map(p => [p.id, p]));
+                        // Free the code and its active slot before creating a replacement in the same save.
+                        for (const { id, updatedAt } of removedPromos) {
+                            if (savedPromos.has(id) && !normalizedPromoCodes.some(promo => promo.id === id)) {
+                                await deletePromoCode(nextEventId, id, updatedAt);
+                                savedPromos.delete(id);
+                            }
+                            pendingRemovals = pendingRemovals.slice(1);
+                        }
+                        setRemovedPromos(pendingRemovals);
+
+                        const savedChanges = new Map<string, DraftPromoCode>();
 
                         for (const promo of normalizedPromoCodes) {
+                            // Leave changes made in other tabs alone when saving an unrelated edit.
+                            if (eventId && promo.saved && !promo.edited && promo.saved.timeZone === formData.timezone) continue;
                             const discountValue = Number.parseFloat(promo.discountValue) || 0;
                             const isRevealOnlyCode = promo.revealsHiddenTickets && discountValue === 0;
                             // Skip if no code, or if it's a discount code with no valid discount
@@ -2233,11 +2185,11 @@ export function EventWizard({
                             };
 
                             try {
-                                if (existingIds.has(promo.id)) {
-                                    await updatePromoCodeApi(nextEventId, promo.id, promoInput);
-                                } else {
-                                    await createPromoCode(nextEventId, promoInput);
-                                }
+                                const { promoCode } = eventId && isUuid(promo.id)
+                                    ? await updatePromoCodeApi(nextEventId, promo.id, promoInput, promo.saved?.updatedAt)
+                                    : await createPromoCode(nextEventId, promoInput);
+                                savedPromos.set(promoCode.id, promoCode);
+                                savedChanges.set(promo.id, mapPromoCodeRecordsToDraft([promoCode], formData.timezone)[0]);
                             } catch (error) {
                                 hasPromoApiErrors = true;
                                 const details = error instanceof ApiError
@@ -2280,33 +2232,17 @@ export function EventWizard({
                         }
 
                         if (hasPromoApiErrors) {
+                            // Retry only failed changes, keeping the IDs and versions the server returned.
+                            if (savedChanges.size) {
+                                normalizedPromoCodes = normalizedPromoCodes.map(promo => savedChanges.get(promo.id) ?? promo);
+                                setPromoCodes(normalizedPromoCodes);
+                            }
                             setPromoErrors((prev) => ({ ...prev, ...promoApiErrors }));
                             setActionError(buildPartialSaveErrorMessage(promoErrorMessage ?? 'Fix promo code errors before saving.'));
                             navigateToStepWithSubStep(4, 'promoCodes');
                         } else {
-                            // Delete removed promo codes
-                            const currentIds = new Set(normalizedPromoCodes.map(p => p.id));
-                            for (const existing of existingPromos.promoCodes) {
-                                if (!currentIds.has(existing.id)) {
-                                    try {
-                                        await deletePromoCode(nextEventId, existing.id);
-                                    } catch (error) {
-                                        hasPromoApiErrors = true;
-                                        promoErrorMessage = promoErrorMessage ?? getUserFriendlyMessage(error);
-                                        break;
-                                    }
-                                }
-                            }
-
-                            if (hasPromoApiErrors) {
-                                setActionError(buildPartialSaveErrorMessage(promoErrorMessage ?? 'Unable to update promo codes.'));
-                                navigateToStepWithSubStep(4, 'promoCodes');
-                            } else {
-                                // Refresh promo codes
-                                const refreshed = await fetchEventPromoCodes(nextEventId).catch(() => ({ promoCodes: [] }));
-                                normalizedPromoCodes = mapPromoCodeRecordsToDraft(refreshed.promoCodes, formData.timezone);
-                                setPromoCodes(normalizedPromoCodes);
-                            }
+                            normalizedPromoCodes = mapPromoCodeRecordsToDraft([...savedPromos.values()], formData.timezone);
+                            setPromoCodes(normalizedPromoCodes);
                         }
                     }
 
@@ -2316,14 +2252,14 @@ export function EventWizard({
                             eventId: nextEventId,
                             tickets: normalizedTickets,
                             promoCodes: normalizedPromoCodes,
+                            removedPromos: pendingRemovals,
                             savedAt: getEventEditRecoverySavedAt(persistedEventUpdatedAt),
                             force: true,
                         });
                     };
 
-                    if (options?.blockOnPromoErrors && hasPromoIssues) {
+                    if (hasPromoIssues && (options?.blockOnPromoErrors || removedPromos.length)) {
                         persistPartialSaveRecovery();
-                        setPublishErrors([]);
                         return null;
                     }
 
@@ -2347,15 +2283,9 @@ export function EventWizard({
                             promoCodes: normalizedPromoCodes,
                         });
                         setFieldErrors({});
-                        setPublishErrors([]);
                         setPromoErrors({});
-
-                        if (!options?.silent) {
-                            setActionMessage('Draft saved');
-                        }
                     } else {
                         persistPartialSaveRecovery();
-                        setPublishErrors([]);
                     }
 
                     return nextEventId;
@@ -2385,38 +2315,6 @@ export function EventWizard({
                                 earlyBirdEndDate: 'earlyBirdEndDate',
                             };
 
-                            const mapFieldError = (field: string, message: string) => {
-                                if (field === 'startDatetime') {
-                                    mappedErrors.date = message;
-                                    mappedErrors.startTime = message;
-                                    return;
-                                }
-                                if (field === 'endDatetime') {
-                                    mappedErrors.endDate = message;
-                                    mappedErrors.endTime = message;
-                                    return;
-                                }
-
-                                const directFields = new Set([
-                                    'title',
-                                    'description',
-                                    'venue',
-                                    'address',
-                                    'city',
-                                    'onlineUrl',
-                                    'currency',
-                                    'refundPolicy',
-                                    'timezone',
-                                ]);
-
-                                if (directFields.has(field)) {
-                                    mappedErrors[field] = message;
-                                    return;
-                                }
-
-                                mappedErrors[field] = message;
-                            };
-
                             for (const [field, messages] of Object.entries(details.fieldErrors)) {
                                 if (!Array.isArray(messages) || messages.length === 0) {
                                     continue;
@@ -2425,11 +2323,6 @@ export function EventWizard({
                                 const message = messages[0];
                                 if (!firstMessage) {
                                     firstMessage = message;
-                                }
-
-                                if (field === 'tickets') {
-                                    mappedErrors.tickets = message;
-                                    continue;
                                 }
 
                                 const ticketMatch = field.match(/^tickets\.(\d+)\.(\w+)$/);
@@ -2448,7 +2341,7 @@ export function EventWizard({
                                     }
                                 }
 
-                                mapFieldError(field, message);
+                                mapFieldError(mappedErrors, field, message);
                             }
 
                             if (Object.keys(nextTicketErrors).length > 0) {
@@ -2480,8 +2373,12 @@ export function EventWizard({
                         }
                     }
                     if (eventWasPersisted) {
+                        setRemovedPromos(pendingRemovals);
                         persistEditRecovery({
                             eventId: persistedEventId,
+                            tickets: normalizedTickets,
+                            promoCodes: normalizedPromoCodes,
+                            removedPromos: pendingRemovals,
                             savedAt: getEventEditRecoverySavedAt(persistedEventUpdatedAt),
                             force: true,
                         });
@@ -2508,7 +2405,7 @@ export function EventWizard({
                 }
             }
         },
-        [activeOrganizerId, bannerFile, bannerWasRemoved, eventId, eventStatus, formData, goToStepForErrors, hasExistingAccessCode, isSaving, markSnapshotAsSaved, maxPromoFixed, mode, navigateToStepWithSubStep, persistEditRecovery, persistedLocation, promoCodes, setPromoCodes, setTickets, tickets],
+        [activeOrganizerId, bannerFile, bannerWasRemoved, eventId, eventStatus, formData, goToStepForErrors, hasExistingAccessCode, isSaving, markSnapshotAsSaved, maxPromoFixed, mode, navigateToStepWithSubStep, persistEditRecovery, validateForPublish, promoCodes, removedPromos, setPromoCodes, setTickets, tickets],
     );
 
     const handleSaveDraftClick = useCallback(async () => {
@@ -2556,7 +2453,6 @@ export function EventWizard({
 
     const executePublish = useCallback(async () => {
         setActionError(null);
-        setActionMessage(null);
         setIsWarningOpen(false); // Close warning if open
         const isUpdatingPublishedEvent = mode === 'edit' && eventStatus === 'published';
 
@@ -2566,7 +2462,6 @@ export function EventWizard({
                 'Add an organizer contact email in Organizer Settings before publishing so attendees can reach you.';
             setHasOrganizerContactPublishBlocker(true);
             setFieldErrors({});
-            setPublishErrors([missingContactMessage]);
             setActionError(missingContactMessage);
             return;
         }
@@ -2582,13 +2477,6 @@ export function EventWizard({
 
             const publishResult = await publishEvent(savedEventId, formData.visibility);
             setFieldErrors({});
-            setPublishErrors([]);
-            setActionMessage(
-                isUpdatingPublishedEvent
-                    ? 'Event updated successfully. Redirecting...'
-                    : 'Event published successfully. Redirecting...',
-            );
-            markSnapshotAsSaved();
 
             // Build success page URL with event details
             const eventSlug = publishResult?.event?.slug || draftEmbedSlug || savedEventId;
@@ -2630,18 +2518,8 @@ export function EventWizard({
                 if (Array.isArray(details) && details.length > 0) {
                     const { fieldErrors: mapped, unmatched } = deriveFieldErrorsFromMessages(details);
                     setFieldErrors(mapped);
-                    setPublishErrors(unmatched);
                     goToStepForErrors(mapped);
-                    if (normalizedMessage.includes('stripe') && normalizedMessage.includes('payment')) {
-                        setCurrentStep(4);
-                    }
-                    const fallbackMessage =
-                        unmatched.length === 0 && details.length > 0
-                            ? 'Fix the highlighted fields below.'
-                            : 'Unable to publish event.';
-                    setActionError(
-                        unmatched.length > 0 ? unmatched.join(' ') : fallbackMessage,
-                    );
+                    setActionError(unmatched.length ? unmatched.join(' ') : 'Fix the highlighted fields below.');
                 } else if (details && !Array.isArray(details) && details.fieldErrors) {
                     const mappedErrors: Record<string, string> = {};
                     let firstMessage: string | null = null;
@@ -2653,28 +2531,10 @@ export function EventWizard({
                         if (!firstMessage) {
                             firstMessage = message;
                         }
-                        if (field === 'startDatetime') {
-                            mappedErrors.date = message;
-                            mappedErrors.startTime = message;
-                            return;
-                        }
-                        if (field === 'endDatetime') {
-                            mappedErrors.endDate = message;
-                            mappedErrors.endTime = message;
-                            return;
-                        }
-                        if (field === 'tickets') {
-                            mappedErrors.tickets = message;
-                            return;
-                        }
-                        mappedErrors[field] = message;
+                        mapFieldError(mappedErrors, field, message);
                     });
                     setFieldErrors(mappedErrors);
-                    setPublishErrors(details.formErrors ?? []);
                     goToStepForErrors(mappedErrors);
-                    if (normalizedMessage.includes('stripe') && normalizedMessage.includes('payment')) {
-                        setCurrentStep(4);
-                    }
                     setActionError(firstMessage ?? details.formErrors?.[0] ?? errorMessage);
                     // Show toast for visibility (especially on mobile)
                     toast.error(firstMessage ?? details.formErrors?.[0] ?? errorMessage);
@@ -2686,26 +2546,19 @@ export function EventWizard({
                 ) {
                     const firstFormError = details.formErrors[0];
                     setFieldErrors({});
-                    setPublishErrors(details.formErrors);
-                    if (normalizedMessage.includes('stripe') && normalizedMessage.includes('payment')) {
-                        setCurrentStep(4);
-                    }
                     setActionError(firstFormError);
                     toast.error(firstFormError);
                 } else {
                     setFieldErrors({});
-                    // Don't duplicate - only use actionError for single messages
-                    setPublishErrors([]);
-                    if (normalizedMessage.includes('stripe') && normalizedMessage.includes('payment')) {
-                        setCurrentStep(4);
-                    }
                     setActionError(errorMessage);
                     // Show toast for visibility (especially on mobile)
                     toast.error(errorMessage);
                 }
+                if (normalizedMessage.includes('stripe') && normalizedMessage.includes('payment')) {
+                    setCurrentStep(4);
+                }
             } else {
                 setFieldErrors({});
-                setPublishErrors([]);
                 const message = getUserFriendlyMessage(error) || 'Unable to publish event.';
                 setActionError(message);
             }
@@ -2724,7 +2577,6 @@ export function EventWizard({
         formData.visibility,
         currentOrganizer?.replyToEmail,
         goToStepForErrors,
-        markSnapshotAsSaved,
         mode,
         router,
         saveDraft,
@@ -2747,25 +2599,7 @@ export function EventWizard({
             setActionError(`Please add options for: ${questionLabels}`);
             return;
         }
-        const publishValidation = validatePublishForm(
-            formData,
-            tickets,
-            hasExistingAccessCode,
-            persistedLocation,
-        );
-        const publishFieldErrors = publishValidation.fieldErrors;
-        setTicketErrors(publishValidation.ticketErrors);
-        if (Object.keys(publishFieldErrors).length > 0) {
-            setFieldErrors(publishFieldErrors);
-            setPublishErrors([]);
-            goToStepForErrors(publishFieldErrors);
-            const firstMessage = Object.values(publishFieldErrors)[0];
-            const errorMsg = firstMessage ?? 'Fix the highlighted fields below.';
-            setActionError(errorMsg);
-            // Show toast for visibility (especially on mobile)
-            toast.error(errorMsg);
-            return;
-        }
+        if (!validateForPublish(true)) return;
 
         // Credit check for token-tier behavior (credits available or token plan)
         if (canUseCredits && activeOrganizerId) {
@@ -2785,29 +2619,10 @@ export function EventWizard({
         }
 
         await executePublish();
-    }, [activeOrganizerId, canUseCredits, executePublish, formData, goToStepForErrors, hasExistingAccessCode, isPublishing, navigateToStepWithSubStep, persistedLocation, tickets]);
+    }, [activeOrganizerId, canUseCredits, executePublish, formData, isPublishing, navigateToStepWithSubStep, validateForPublish]);
 
     const handlePreviewClick = useCallback(async () => {
-        if (eventStatus === 'published') {
-            const liveValidation = validatePublishForm(
-                formData,
-                tickets,
-                hasExistingAccessCode,
-                persistedLocation,
-            );
-            const liveFieldErrors = liveValidation.fieldErrors;
-            setTicketErrors(liveValidation.ticketErrors);
-            if (Object.keys(liveFieldErrors).length > 0) {
-                setFieldErrors(liveFieldErrors);
-                setPublishErrors([]);
-                goToStepForErrors(liveFieldErrors);
-                setActionError(
-                    Object.values(liveFieldErrors)[0]
-                    ?? 'Fix the highlighted fields before previewing this event.',
-                );
-                return;
-            }
-        }
+        if (eventStatus === 'published' && !validateForPublish(false)) return;
 
         const previewWindow = window.open('', '_blank');
         if (!previewWindow) {
@@ -2832,7 +2647,7 @@ export function EventWizard({
             previewWindow.close();
             setActionError('Please save the event before previewing.');
         }
-    }, [eventStatus, formData, goToStepForErrors, hasExistingAccessCode, persistedLocation, saveDraft, tickets]);
+    }, [eventStatus, saveDraft, validateForPublish]);
 
     const isBusy = isSaving || isPublishing || isNavigatingToOrganizerSettings;
     const isPrivate = formData.visibility === 'private';
@@ -2953,7 +2768,7 @@ export function EventWizard({
                                     </p>
                                 ) : null}
                                 <span className="ml-auto shrink-0">
-                                    Step {currentStep} of {steps.length}
+                                    Step {currentStep} of {mainSteps.length}
                                 </span>
                             </div>
                         </div>
@@ -3000,7 +2815,7 @@ export function EventWizard({
             {/* Main Step Tabs - Horizontal navigation */}
             <MainStepTabs
                 steps={mainStepTabsData}
-                onStepClick={handleMainStepClick}
+                onStepClick={setCurrentStep}
                 className="lg:hidden"
             />
 
@@ -3016,7 +2831,7 @@ export function EventWizard({
                     {/* Main step rail - Desktop Only */}
                     <MainStepSidebar
                         steps={mainStepTabsData}
-                        onStepClick={handleMainStepClick}
+                        onStepClick={setCurrentStep}
                     />
 
                     {/* Section rail - Desktop Only */}
@@ -3494,7 +3309,6 @@ export function EventWizard({
                                                                             latitude: location.lat,
                                                                             longitude: location.lon,
                                                                         }));
-                                                                        setLocationCoords({ lat: location.lat, lon: location.lon });
                                                                         clearFieldErrors('venue');
                                                                     }}
                                                                     onInputChange={(nextValue) => {
@@ -3503,9 +3317,6 @@ export function EventWizard({
                                                                             'venue',
                                                                             nextValue,
                                                                         ));
-                                                                        if (!nextValue || locationCoords) {
-                                                                            setLocationCoords(null);
-                                                                        }
                                                                         clearFieldErrors('venue', 'address', 'city');
                                                                     }}
                                                                     label="Venue Location *"
@@ -3775,7 +3586,7 @@ export function EventWizard({
                                                                             onClick={() => toggleTicketOpen(!isTicketOpen)}
                                                                             className="flex items-center gap-3 text-left w-full sm:w-auto hover:opacity-80 transition-opacity"
                                                                         >
-                                                                            <div className={cn('p-2 rounded-lg bg-background/50 shadow-sm ring-1 ring-black/5', headerStyle.accent.replace('text-', 'text-'))}>
+                                                                            <div className={cn('p-2 rounded-lg bg-background/50 shadow-sm ring-1 ring-black/5', headerStyle.accent)}>
                                                                                 <Ticket className={cn('h-5 w-5', headerStyle.accent)} />
                                                                             </div>
                                                                             <div className="flex flex-col">
@@ -3829,8 +3640,8 @@ export function EventWizard({
                                                                                     size="icon"
                                                                                     onClick={() => removeTicket(ticket.id)}
                                                                                     className="text-destructive hover:text-destructive h-8 w-8"
-                                                                                    aria-label={isSavedTicketId(ticket.id) ? 'Archive ticket type' : 'Remove ticket type'}
-                                                                                    title={isSavedTicketId(ticket.id) ? 'Archive ticket type' : 'Remove ticket type'}
+                                                                                    aria-label={isUuid(ticket.id) ? 'Archive ticket type' : 'Remove ticket type'}
+                                                                                    title={isUuid(ticket.id) ? 'Archive ticket type' : 'Remove ticket type'}
                                                                                 >
                                                                                     <Trash2 className="h-4 w-4" />
                                                                                 </Button>
@@ -4264,63 +4075,36 @@ export function EventWizard({
                                                                                                 </Button>
                                                                                             </div>
                                                                                             <div className="grid gap-4 sm:grid-cols-2">
-                                                                                                <div className="space-y-2">
-                                                                                                    <Label className="text-xs font-medium">Sales Start</Label>
-                                                                                                    <div className="grid grid-cols-2 gap-2">
-                                                                                                        <DatePicker
-                                                                                                            value={ticket.salesStart}
-                                                                                                            onChange={(value) => {
-                                                                                                                clearTicketError(ticket.id, 'salesStart');
-                                                                                                                updateTicket(ticket.id, 'salesStart', value);
-                                                                                                            }}
-                                                                                                            placeholder="Start date"
-                                                                                                            hasError={!!ticketErrors[ticket.id]?.salesStart}
-                                                                                                            className="h-9"
-                                                                                                        />
-                                                                                                        <TimePicker
-                                                                                                            value={ticket.salesStartTime}
-                                                                                                            onChange={(value) => {
-                                                                                                                clearTicketError(ticket.id, 'salesStart');
-                                                                                                                updateTicket(ticket.id, 'salesStartTime', value);
-                                                                                                            }}
-                                                                                                            placeholder="Start time"
-                                                                                                            hasError={!!ticketErrors[ticket.id]?.salesStart}
-                                                                                                            className="h-9"
-                                                                                                        />
-                                                                                                    </div>
-                                                                                                    {ticketErrors[ticket.id]?.salesStart ? (
-                                                                                                        <p className="text-xs text-destructive">{ticketErrors[ticket.id]?.salesStart}</p>
-                                                                                                    ) : null}
-                                                                                                </div>
-                                                                                                <div className="space-y-2">
-                                                                                                    <Label className="text-xs font-medium">Sales End</Label>
-                                                                                                    <div className="grid grid-cols-2 gap-2">
-                                                                                                        <DatePicker
-                                                                                                            value={ticket.salesEnd}
-                                                                                                            onChange={(value) => {
-                                                                                                                clearTicketError(ticket.id, 'salesEnd');
-                                                                                                                updateTicket(ticket.id, 'salesEnd', value);
-                                                                                                            }}
-                                                                                                            placeholder="End date"
-                                                                                                            hasError={!!ticketErrors[ticket.id]?.salesEnd}
-                                                                                                            minDate={parseLocalDateInput(ticket.salesStart)}
-                                                                                                            className="h-9"
-                                                                                                        />
-                                                                                                        <TimePicker
-                                                                                                            value={ticket.salesEndTime}
-                                                                                                            onChange={(value) => {
-                                                                                                                clearTicketError(ticket.id, 'salesEnd');
-                                                                                                                updateTicket(ticket.id, 'salesEndTime', value);
-                                                                                                            }}
-                                                                                                            placeholder="End time"
-                                                                                                            hasError={!!ticketErrors[ticket.id]?.salesEnd}
-                                                                                                            className="h-9"
-                                                                                                        />
-                                                                                                    </div>
-                                                                                                    {ticketErrors[ticket.id]?.salesEnd ? (
-                                                                                                        <p className="text-xs text-destructive">{ticketErrors[ticket.id]?.salesEnd}</p>
-                                                                                                    ) : null}
-                                                                                                </div>
+                                                                                                {salesWindowFields.map(({ date, time, label }) => {
+                                                                                                    const error = ticketErrors[ticket.id]?.[date];
+                                                                                                    const update = (key: typeof date | typeof time, value: string) => {
+                                                                                                        clearTicketError(ticket.id, date);
+                                                                                                        updateTicket(ticket.id, key, value);
+                                                                                                    };
+                                                                                                    return (
+                                                                                                        <div key={date} className="space-y-2">
+                                                                                                            <Label className="text-xs font-medium">Sales {label}</Label>
+                                                                                                            <div className="grid grid-cols-2 gap-2">
+                                                                                                                <DatePicker
+                                                                                                                    value={ticket[date]}
+                                                                                                                    onChange={value => update(date, value)}
+                                                                                                                    placeholder={`${label} date`}
+                                                                                                                    minDate={date === 'salesEnd' ? parseLocalDateInput(ticket.salesStart) : undefined}
+                                                                                                                    hasError={!!error}
+                                                                                                                    className="h-9"
+                                                                                                                />
+                                                                                                                <TimePicker
+                                                                                                                    value={ticket[time]}
+                                                                                                                    onChange={value => update(time, value)}
+                                                                                                                    placeholder={`${label} time`}
+                                                                                                                    hasError={!!error}
+                                                                                                                    className="h-9"
+                                                                                                                />
+                                                                                                            </div>
+                                                                                                            {error && <p className="text-xs text-destructive">{error}</p>}
+                                                                                                        </div>
+                                                                                                    );
+                                                                                                })}
                                                                                             </div>
                                                                                             {(() => {
                                                                                                 const warning = getTicketSalesWindowWarning(ticket, formData.timezone);
@@ -4555,6 +4339,8 @@ export function EventWizard({
                                                         <div className="p-4 space-y-4">
                                                             {promoCodes.map((promo) => {
                                                                 const promoError = promoErrors[promo.id];
+                                                                const isLocked = isUuid(promo.id) && !promo.revealsHiddenTickets;
+                                                                const applicableTickets = promo.revealsHiddenTickets ? hiddenTickets : regularTickets;
                                                                 const usageCount = promo.usageCount ?? 0;
                                                                 const usageLabel = promo.usageLimit > 0
                                                                     ? `${usageCount}/${promo.usageLimit} used`
@@ -4584,90 +4370,165 @@ export function EventWizard({
                                                                             <Button
                                                                                 variant="ghost"
                                                                                 size="icon"
-                                                                                onClick={() => removePromoCode(promo.id)}
+                                                                                    onClick={() => removePromoCode(promo)}
+                                                                                aria-label={`Remove promo code ${promo.code}`}
+                                                                                disabled={isBusy}
                                                                                 className="text-destructive hover:text-destructive h-8 w-8"
                                                                             >
                                                                                 <Trash2 className="h-4 w-4" />
                                                                             </Button>
                                                                         </div>
-                                                                        {/* Reveals Hidden Tickets Toggle - First */}
-                                                                        {(() => {
-                                                                            const isExistingPromo = isUuid(promo.id);
-                                                                            const isLocked = isExistingPromo && !promo.revealsHiddenTickets;
-                                                                            return (
-                                                                                <div className={cn(
-                                                                                    "flex items-center justify-between py-2 px-3 rounded-lg bg-muted/50",
-                                                                                    isLocked && "opacity-60"
-                                                                                )}>
-                                                                                    <div className="space-y-0.5">
-                                                                                        <Label className="text-sm font-medium">Unlock Hidden Tickets</Label>
-                                                                                        <p className="text-xs text-muted-foreground">
-                                                                                            {isLocked
-                                                                                                ? "Cannot change type on saved codes - create a new code instead"
-                                                                                                : "This code reveals hidden ticket types"
-                                                                                            }
-                                                                                        </p>
-                                                                                    </div>
-                                                                                    <Switch
-                                                                                        checked={promo.revealsHiddenTickets ?? false}
-                                                                                        disabled={isLocked}
-                                                                                        onCheckedChange={(checked) => {
-                                                                                            updatePromoCode(promo.id, 'revealsHiddenTickets', checked);
-                                                                                            if (checked) {
-                                                                                                updatePromoCode(promo.id, 'discountValue', '0');
-                                                                                            }
-                                                                                        }}
-                                                                                    />
-                                                                                </div>
-                                                                            );
-                                                                        })()}
+                                                                        <div className={cn(
+                                                                            "flex items-center justify-between py-2 px-3 rounded-lg bg-muted/50",
+                                                                            isLocked && "opacity-60"
+                                                                        )}>
+                                                                            <div className="space-y-0.5">
+                                                                                <Label className="text-sm font-medium">Unlock Hidden Tickets</Label>
+                                                                                <p className="text-xs text-muted-foreground">
+                                                                                    {isLocked
+                                                                                        ? "Cannot change type on saved codes - create a new code instead"
+                                                                                        : "This code reveals hidden ticket types"
+                                                                                    }
+                                                                                </p>
+                                                                            </div>
+                                                                            <Switch
+                                                                                checked={promo.revealsHiddenTickets ?? false}
+                                                                                disabled={isLocked}
+                                                                                onCheckedChange={(checked) => {
+                                                                                    updatePromoCode(promo.id, 'revealsHiddenTickets', checked);
+                                                                                    if (checked) {
+                                                                                        updatePromoCode(promo.id, 'discountValue', '0');
+                                                                                    }
+                                                                                }}
+                                                                            />
+                                                                        </div>
 
-                                                                        {/* Show hidden tickets selector when reveal mode is ON */}
-                                                                        {promo.revealsHiddenTickets && (
-                                                                            <div className="space-y-2">
-                                                                                <Label className="text-sm font-medium">Select Hidden Tickets to Reveal</Label>
-                                                                                <div
-                                                                                    className={cn(
-                                                                                        'space-y-2 rounded-lg border p-2',
-                                                                                        promoError?.applicableTicketTypeIds
-                                                                                            ? 'border-destructive'
-                                                                                            : 'border-transparent',
-                                                                                    )}
-                                                                                >
-                                                                                    {regularTickets.filter(t => t.visibility === 'hidden').length === 0 ? (
+                                                                        {!promo.revealsHiddenTickets && (
+                                                                            <div className="grid gap-4 sm:grid-cols-3">
+                                                                                <div className="space-y-2">
+                                                                                    <Label className="text-sm">Discount Type</Label>
+                                                                                    <Select
+                                                                                        value={promo.discountType}
+                                                                                        onValueChange={(val) => updatePromoCode(promo.id, 'discountType', val as 'fixed' | 'percentage')}
+                                                                                    >
+                                                                                        <SelectTrigger
+                                                                                            className={cn(
+                                                                                                'h-10',
+                                                                                                promoError?.discountType ? 'border-destructive focus-visible:ring-destructive' : '',
+                                                                                            )}
+                                                                                        >
+                                                                                            <SelectValue />
+                                                                                        </SelectTrigger>
+                                                                                        <SelectContent>
+                                                                                            <SelectItem value="percentage">Percentage (%)</SelectItem>
+                                                                                            <SelectItem value="fixed">Fixed Amount ({getCurrencySymbol(formData.currency)})</SelectItem>
+                                                                                        </SelectContent>
+                                                                                    </Select>
+                                                                                    {promoError?.discountType ? (
+                                                                                        <p className="text-xs text-destructive">{promoError.discountType}</p>
+                                                                                    ) : null}
+                                                                                </div>
+                                                                                <div className="space-y-2">
+                                                                                    <Label className="text-sm">Discount Value</Label>
+                                                                                    <div className="relative">
+                                                                                        <Input
+                                                                                            type="number"
+                                                                                            placeholder="10"
+                                                                                            min={promo.discountType === 'percentage' ? 1 : 0.01}
+                                                                                            max={promo.discountType === 'percentage' ? 100 : maxPromoFixed}
+                                                                                            step={promo.discountType === 'percentage' ? 1 : 0.01}
+                                                                                            value={promo.discountValue}
+                                                                                            onChange={(e) => {
+                                                                                                const value = e.target.value;
+                                                                                                if (value === '' || Number(value) >= 0) {
+                                                                                                    updatePromoCode(promo.id, 'discountValue', value);
+                                                                                                }
+                                                                                            }}
+                                                                                            className={cn(
+                                                                                                'h-10 pr-8',
+                                                                                                promoError?.discountValue ? 'border-destructive focus-visible:ring-destructive' : '',
+                                                                                            )}
+                                                                                        />
+                                                                                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm">
+                                                                                            {promo.discountType === 'percentage' ? '%' : getCurrencySymbol(formData.currency)}
+                                                                                        </span>
+                                                                                    </div>
+                                                                                    {promoError?.discountValue ? (
+                                                                                        <p className="text-xs text-destructive">{promoError.discountValue}</p>
+                                                                                    ) : null}
+                                                                                </div>
+                                                                                <div className="space-y-2">
+                                                                                    <Label className="text-sm">Usage Limit</Label>
+                                                                                    <Input
+                                                                                        type="number"
+                                                                                        placeholder="Unlimited"
+                                                                                        value={promo.usageLimit || ''}
+                                                                                        onChange={(e) => {
+                                                                                            const val = e.target.value.replace(/^0+(?=\d)/, '');
+                                                                                            updatePromoCode(promo.id, 'usageLimit', parseInt(val) || 0);
+                                                                                        }}
+                                                                                        className={cn(
+                                                                                            'h-10',
+                                                                                            promoError?.usageLimit ? 'border-destructive focus-visible:ring-destructive' : '',
+                                                                                        )}
+                                                                                    />
+                                                                                    {promoError?.usageLimit ? (
+                                                                                        <p className="text-xs text-destructive">{promoError.usageLimit}</p>
+                                                                                    ) : null}
+                                                                                </div>
+                                                                            </div>
+                                                                        )}
+
+                                                                        {(promo.revealsHiddenTickets || regularTickets.length > 1) && (
+                                                                            <div className={cn('space-y-2', !promo.revealsHiddenTickets && 'pt-2')}>
+                                                                                <Label className="text-sm font-medium">
+                                                                                    {promo.revealsHiddenTickets ? 'Select Hidden Tickets to Reveal' : 'Applies to Tickets'}
+                                                                                </Label>
+                                                                                {!promo.revealsHiddenTickets && (
+                                                                                    <p className="text-xs text-muted-foreground mb-2">Leave empty to apply to all tickets</p>
+                                                                                )}
+                                                                                <div className={cn(
+                                                                                    'space-y-2 rounded-lg border p-2',
+                                                                                    promoError?.applicableTicketTypeIds ? 'border-destructive' : 'border-transparent',
+                                                                                )}>
+                                                                                    {applicableTickets.length === 0 && (
                                                                                         <p className="text-xs text-muted-foreground py-3 text-center">
                                                                                             No hidden tickets. Create a ticket with visibility set to &quot;Hidden&quot; first.
                                                                                         </p>
-                                                                                    ) : (
-                                                                                        regularTickets.filter(t => t.visibility === 'hidden').map((ticket) => {
-                                                                                            const isSelected = promo.applicableTicketTypeIds?.includes(ticket.id) ?? false;
-                                                                                            return (
-                                                                                                <div
-                                                                                                    key={ticket.id}
-                                                                                                    onClick={() => {
-                                                                                                        const current = promo.applicableTicketTypeIds ?? [];
-                                                                                                        const updated = isSelected
-                                                                                                            ? current.filter(id => id !== ticket.id)
-                                                                                                            : [...current, ticket.id];
-                                                                                                        updatePromoCode(promo.id, 'applicableTicketTypeIds', updated.length > 0 ? updated : null);
-                                                                                                    }}
-                                                                                                    className={cn(
-                                                                                                        "flex items-center gap-2 p-2 rounded-lg border cursor-pointer transition-colors",
-                                                                                                        isSelected ? "border-primary bg-primary/5" : "border-border hover:bg-muted/50"
-                                                                                                    )}
-                                                                                                >
-                                                                                                    <div className={cn(
-                                                                                                        "h-4 w-4 rounded border flex items-center justify-center",
-                                                                                                        isSelected ? "bg-primary border-primary" : "border-muted-foreground/30"
-                                                                                                    )}>
-                                                                                                        {isSelected && <Check className="h-3 w-3 text-primary-foreground" />}
-                                                                                                    </div>
-                                                                                                    <span className="text-sm">{ticket.name || 'Untitled Ticket'}</span>
-                                                                                                    <span className="text-xs text-muted-foreground bg-muted px-1.5 py-0.5 rounded ml-auto">Hidden</span>
-                                                                                                </div>
-                                                                                            );
-                                                                                        })
                                                                                     )}
+                                                                                    {applicableTickets.map((ticket) => {
+                                                                                        const isSelected = promo.applicableTicketTypeIds?.includes(ticket.id) ?? false;
+                                                                                        return (
+                                                                                            <div
+                                                                                                key={ticket.id}
+                                                                                                onClick={() => {
+                                                                                                    const current = promo.applicableTicketTypeIds ?? [];
+                                                                                                    const updated = isSelected
+                                                                                                        ? current.filter(id => id !== ticket.id)
+                                                                                                        : [...current, ticket.id];
+                                                                                                    updatePromoCode(promo.id, 'applicableTicketTypeIds', updated.length > 0 ? updated : null);
+                                                                                                }}
+                                                                                                className={cn(
+                                                                                                    "flex items-center gap-2 p-2 rounded-lg border cursor-pointer transition-colors",
+                                                                                                    isSelected ? "border-primary bg-primary/5" : "border-border hover:bg-muted/50"
+                                                                                                )}
+                                                                                            >
+                                                                                                <div className={cn(
+                                                                                                    "h-4 w-4 rounded border flex items-center justify-center",
+                                                                                                    isSelected ? "bg-primary border-primary" : "border-muted-foreground/30"
+                                                                                                )}>
+                                                                                                    {isSelected && <Check className="h-3 w-3 text-primary-foreground" />}
+                                                                                                </div>
+                                                                                                <span className="text-sm">{ticket.name || 'Untitled Ticket'}</span>
+                                                                                                {ticket.visibility === 'hidden' && (
+                                                                                                    <span className={cn(
+                                                                                                        'text-xs text-muted-foreground bg-muted px-1.5 py-0.5 rounded',
+                                                                                                        promo.revealsHiddenTickets && 'ml-auto',
+                                                                                                    )}>Hidden</span>
+                                                                                                )}
+                                                                                            </div>
+                                                                                        );
+                                                                                    })}
                                                                                 </div>
                                                                                 {promoError?.applicableTicketTypeIds ? (
                                                                                     <p className="text-xs text-destructive">{promoError.applicableTicketTypeIds}</p>
@@ -4675,186 +4536,30 @@ export function EventWizard({
                                                                             </div>
                                                                         )}
 
-                                                                        {/* Discount fields - only show when NOT in reveal mode */}
-                                                                        {!promo.revealsHiddenTickets && (
-                                                                            <>
-                                                                                <div className="grid gap-4 sm:grid-cols-3">
-                                                                                    <div className="space-y-2">
-                                                                                        <Label className="text-sm">Discount Type</Label>
-                                                                                        <Select
-                                                                                            value={promo.discountType}
-                                                                                            onValueChange={(val) => updatePromoCode(promo.id, 'discountType', val as 'fixed' | 'percentage')}
-                                                                                        >
-                                                                                            <SelectTrigger
-                                                                                                className={cn(
-                                                                                                    'h-10',
-                                                                                                    promoError?.discountType ? 'border-destructive focus-visible:ring-destructive' : '',
-                                                                                                )}
-                                                                                            >
-                                                                                                <SelectValue />
-                                                                                            </SelectTrigger>
-                                                                                            <SelectContent>
-                                                                                                <SelectItem value="percentage">Percentage (%)</SelectItem>
-                                                                                                <SelectItem value="fixed">Fixed Amount ({getCurrencySymbol(formData.currency)})</SelectItem>
-                                                                                            </SelectContent>
-                                                                                        </Select>
-                                                                                        {promoError?.discountType ? (
-                                                                                            <p className="text-xs text-destructive">{promoError.discountType}</p>
-                                                                                        ) : null}
-                                                                                    </div>
-                                                                                    <div className="space-y-2">
-                                                                                        <Label className="text-sm">Discount Value</Label>
-                                                                                        <div className="relative">
-                                                                                            <Input
-                                                                                                type="number"
-                                                                                                placeholder="10"
-                                                                                                min={promo.discountType === 'percentage' ? 1 : 0.01}
-                                                                                                max={promo.discountType === 'percentage' ? 100 : maxPromoFixed}
-                                                                                                step={promo.discountType === 'percentage' ? 1 : 0.01}
-                                                                                                value={promo.discountValue}
-                                                                                                onChange={(e) => {
-                                                                                                    const value = e.target.value;
-                                                                                                    if (value === '' || Number(value) >= 0) {
-                                                                                                        updatePromoCode(promo.id, 'discountValue', value);
-                                                                                                    }
-                                                                                                }}
-                                                                                                className={cn(
-                                                                                                    'h-10 pr-8',
-                                                                                                    promoError?.discountValue ? 'border-destructive focus-visible:ring-destructive' : '',
-                                                                                                )}
-                                                                                            />
-                                                                                            <span className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm">
-                                                                                                {promo.discountType === 'percentage' ? '%' : getCurrencySymbol(formData.currency)}
-                                                                                            </span>
-                                                                                        </div>
-                                                                                        {promoError?.discountValue ? (
-                                                                                            <p className="text-xs text-destructive">{promoError.discountValue}</p>
-                                                                                        ) : null}
-                                                                                    </div>
-                                                                                    <div className="space-y-2">
-                                                                                        <Label className="text-sm">Usage Limit</Label>
-                                                                                        <Input
-                                                                                            type="number"
-                                                                                            placeholder="Unlimited"
-                                                                                            value={promo.usageLimit || ''}
-                                                                                            onChange={(e) => {
-                                                                                                const val = e.target.value.replace(/^0+(?=\d)/, '');
-                                                                                                updatePromoCode(promo.id, 'usageLimit', parseInt(val) || 0);
-                                                                                            }}
-                                                                                            className={cn(
-                                                                                                'h-10',
-                                                                                                promoError?.usageLimit ? 'border-destructive focus-visible:ring-destructive' : '',
-                                                                                            )}
-                                                                                        />
-                                                                                        {promoError?.usageLimit ? (
-                                                                                            <p className="text-xs text-destructive">{promoError.usageLimit}</p>
-                                                                                        ) : null}
-                                                                                    </div>
-                                                                                </div>
-
-                                                                                {/* Applies to Specific Tickets - only for discount codes */}
-                                                                                {regularTickets.length > 1 && (
-                                                                                    <div className="space-y-2 pt-2">
-                                                                                        <Label className="text-sm font-medium">Applies to Tickets</Label>
-                                                                                        <p className="text-xs text-muted-foreground mb-2">
-                                                                                            Leave empty to apply to all tickets
-                                                                                        </p>
-                                                                                        <div
-                                                                                            className={cn(
-                                                                                                'space-y-2 rounded-lg border p-2',
-                                                                                                promoError?.applicableTicketTypeIds
-                                                                                                    ? 'border-destructive'
-                                                                                                    : 'border-transparent',
-                                                                                            )}
-                                                                                        >
-                                                                                            {regularTickets.map((ticket) => {
-                                                                                                const isSelected = promo.applicableTicketTypeIds?.includes(ticket.id) ?? false;
-                                                                                                return (
-                                                                                                    <div
-                                                                                                        key={ticket.id}
-                                                                                                        onClick={() => {
-                                                                                                            const current = promo.applicableTicketTypeIds ?? [];
-                                                                                                            const updated = isSelected
-                                                                                                                ? current.filter(id => id !== ticket.id)
-                                                                                                                : [...current, ticket.id];
-                                                                                                            updatePromoCode(promo.id, 'applicableTicketTypeIds', updated.length > 0 ? updated : null);
-                                                                                                        }}
-                                                                                                        className={cn(
-                                                                                                            "flex items-center gap-2 p-2 rounded-lg border cursor-pointer transition-colors",
-                                                                                                            isSelected ? "border-primary bg-primary/5" : "border-border hover:bg-muted/50"
-                                                                                                        )}
-                                                                                                    >
-                                                                                                        <div className={cn(
-                                                                                                            "h-4 w-4 rounded border flex items-center justify-center",
-                                                                                                            isSelected ? "bg-primary border-primary" : "border-muted-foreground/30"
-                                                                                                        )}>
-                                                                                                            {isSelected && <Check className="h-3 w-3 text-primary-foreground" />}
-                                                                                                        </div>
-                                                                                                        <span className="text-sm">{ticket.name || 'Untitled Ticket'}</span>
-                                                                                                        {ticket.visibility === 'hidden' && (
-                                                                                                            <span className="text-xs text-muted-foreground bg-muted px-1.5 py-0.5 rounded">Hidden</span>
-                                                                                                        )}
-                                                                                                    </div>
-                                                                                                );
-                                                                                            })}
-                                                                                        </div>
-                                                                                        {promoError?.applicableTicketTypeIds ? (
-                                                                                            <p className="text-xs text-destructive">{promoError.applicableTicketTypeIds}</p>
-                                                                                        ) : null}
-                                                                                    </div>
-                                                                                )}
-                                                                            </>
-                                                                        )}
-
                                                                         {/* Valid dates - always shown */}
                                                                         <div className="grid gap-4 sm:grid-cols-2">
-                                                                            <div className="space-y-2">
-                                                                                <Label className="text-sm">Valid From</Label>
-                                                                                <DatePicker
-                                                                                    value={promo.validFrom}
-                                                                                    onChange={(value) => {
-                                                                                        updatePromoCode(promo.id, 'validFrom', value);
-                                                                                        if (!value) {
-                                                                                            updatePromoCode(promo.id, 'validFromTime', '');
-                                                                                        }
-                                                                                    }}
-                                                                                    placeholder="Select start date"
-                                                                                    hasError={!!promoError?.validFrom}
-                                                                                />
-                                                                                <TimePicker
-                                                                                    value={promo.validFromTime}
-                                                                                    onChange={(value) => updatePromoCode(promo.id, 'validFromTime', value)}
-                                                                                    placeholder="Optional start time"
-                                                                                    hasError={!!promoError?.validFrom}
-                                                                                />
-                                                                                {promoError?.validFrom ? (
-                                                                                    <p className="text-xs text-destructive">{promoError.validFrom}</p>
-                                                                                ) : null}
-                                                                            </div>
-                                                                            <div className="space-y-2">
-                                                                                <Label className="text-sm">Valid Until</Label>
-                                                                                <DatePicker
-                                                                                    value={promo.validUntil}
-                                                                                    onChange={(value) => {
-                                                                                        updatePromoCode(promo.id, 'validUntil', value);
-                                                                                        if (!value) {
-                                                                                            updatePromoCode(promo.id, 'validUntilTime', '');
-                                                                                        }
-                                                                                    }}
-                                                                                    placeholder="Select end date"
-                                                                                    hasError={!!promoError?.validUntil}
-                                                                                    minDate={parseLocalDateInput(promo.validFrom)}
-                                                                                />
-                                                                                <TimePicker
-                                                                                    value={promo.validUntilTime}
-                                                                                    onChange={(value) => updatePromoCode(promo.id, 'validUntilTime', value)}
-                                                                                    placeholder="Optional end time"
-                                                                                    hasError={!!promoError?.validUntil}
-                                                                                />
-                                                                                {promoError?.validUntil ? (
-                                                                                    <p className="text-xs text-destructive">{promoError.validUntil}</p>
-                                                                                ) : null}
-                                                                            </div>
+                                                                            {promoWindowFields.map(({ date, time, label, placeholder }) => (
+                                                                                <div key={date} className="space-y-2">
+                                                                                    <Label className="text-sm">{label}</Label>
+                                                                                    <DatePicker
+                                                                                        value={promo[date]}
+                                                                                        onChange={(value) => {
+                                                                                            updatePromoCode(promo.id, date, value);
+                                                                                            if (!value) updatePromoCode(promo.id, time, '');
+                                                                                        }}
+                                                                                        placeholder={`Select ${placeholder} date`}
+                                                                                        minDate={date === 'validUntil' ? parseLocalDateInput(promo.validFrom) : undefined}
+                                                                                        hasError={!!promoError?.[date]}
+                                                                                    />
+                                                                                    <TimePicker
+                                                                                        value={promo[time]}
+                                                                                        onChange={(value) => updatePromoCode(promo.id, time, value)}
+                                                                                        placeholder={`Optional ${placeholder} time`}
+                                                                                        hasError={!!promoError?.[date]}
+                                                                                    />
+                                                                                    {promoError?.[date] && <p className="text-xs text-destructive">{promoError[date]}</p>}
+                                                                                </div>
+                                                                            ))}
                                                                         </div>
                                                                     </div>
                                                                 );
@@ -5245,8 +4950,8 @@ export function EventWizard({
                                     <span className="hidden sm:inline">Back</span>
                                 </Button>
 
-                                {currentStep < steps.length && (
-                                    <Button onClick={handleContinue} className="gap-2 px-4 sm:px-6">
+                                {currentStep < mainSteps.length && (
+                                    <Button onClick={nextStep} className="gap-2 px-4 sm:px-6">
                                         Continue
                                         <ChevronRight className="h-4 w-4" />
                                     </Button>

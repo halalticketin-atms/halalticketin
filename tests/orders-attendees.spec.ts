@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { mockDashboardSession } from './support/dashboard';
 
 const organizerId = '550e8400-e29b-41d4-a716-446655440000';
 const orderId = '550e8400-e29b-41d4-a716-446655440010';
@@ -161,90 +162,38 @@ const eventQuestions = [
 ];
 
 async function mockOrdersPage(page: Page) {
-  await page.addInitScript(() => {
-    window.localStorage.setItem('halal-ticketin-access-token', 'test-access-token');
-    window.localStorage.setItem('halal-ticketin-refresh-token', 'test-refresh-token');
+  await mockDashboardSession(page, {
+    organizerId,
+    membershipId: 'membership-1',
+    user: { id: 'user-1', email: 'owner@example.com', name: 'Owner', avatarUrl: null },
+    organizer: {
+      name: 'Test Organizer',
+      avatarUrl: null,
+      defaultTimezone: 'Europe/London',
+      defaultCurrency: 'GBP',
+      feeTier: 'payg',
+    },
   });
 
-  await page.route('**/api/v1/auth/me', route =>
-    route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        user: {
-          id: 'user-1',
-          email: 'owner@example.com',
-          name: 'Owner',
-          avatarUrl: null,
-        },
-        memberships: [
-          {
-            id: 'membership-1',
-            organizerId,
-            role: 'owner',
-            status: 'active',
-            eventScope: { mode: 'all', eventIds: [] },
-          },
-        ],
-        isOrganizer: true,
-      }),
-    }),
-  );
-
-  await page.route('**/api/v1/organizers', route =>
-    route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        organizers: [
-          {
-            id: organizerId,
-            name: 'Test Organizer',
-            avatarUrl: null,
-            defaultTimezone: 'Europe/London',
-            defaultCurrency: 'GBP',
-            feeTier: 'payg',
-            role: 'owner',
-            status: 'active',
-            membershipId: 'membership-1',
-            eventScope: { mode: 'all', eventIds: [] },
-          },
-        ],
-      }),
-    }),
-  );
-
   await page.route('**/api/v1/exchange-rates', route =>
-    route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        base: 'GBP',
-        date: '2026-06-07',
-        rates: { GBP: 1 },
-        currencies: [],
-        lastUpdated: '2026-06-07T00:00:00.000Z',
-      }),
-    }),
+    route.fulfill({ json: {
+      base: 'GBP',
+      date: '2026-06-07',
+      rates: { GBP: 1 },
+      currencies: [],
+      lastUpdated: '2026-06-07T00:00:00.000Z',
+    } }),
   );
 
   await page.route(`**/api/v1/organizers/${organizerId}/events`, route =>
-    route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ events: [
-        { id: eventOneId, title: 'Workshop A', status: 'published' },
-        { id: eventTwoId, title: 'Workshop B', status: 'published' },
-      ] }),
-    }),
+    route.fulfill({ json: { events: [
+      { id: eventOneId, title: 'Workshop A', status: 'published' },
+      { id: eventTwoId, title: 'Workshop B', status: 'published' },
+    ] } }),
   );
 
   await page.route('**/api/v1/orders/ticket-breakdown?*', route =>
-    route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ events: [], currency: 'GBP' }),
-    }),
+    route.fulfill({ json: { events: [], currency: 'GBP' } }),
   );
 
   await page.route('**/api/v1/orders/attendees?*', route => {
@@ -258,18 +207,14 @@ async function mockOrdersPage(page: Page) {
       ? selectedAttendees.filter(attendee => attendee.event.id === eventOneId)
       : selectedAttendees;
 
-    return route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        attendees: filteredAttendees,
-        total: answerFilters.attendance?.includes('Yes') ? 501 : filteredAttendees.length,
-        limit: 500,
-        offset: 0,
-        eventQuestions: selectedEventId === eventOneId ? eventQuestions : [],
-        answerFilterQuestions: selectedEventId === eventOneId ? answerFilterQuestions : [],
-      }),
-    });
+    return route.fulfill({ json: {
+      attendees: filteredAttendees,
+      total: answerFilters.attendance?.includes('Yes') ? 501 : filteredAttendees.length,
+      limit: 500,
+      offset: 0,
+      eventQuestions: selectedEventId === eventOneId ? eventQuestions : [],
+      answerFilterQuestions: selectedEventId === eventOneId ? answerFilterQuestions : [],
+    } });
   });
 
   await page.route('**/api/v1/orders/waitlist?*', route => {
@@ -298,63 +243,51 @@ async function mockOrdersPage(page: Page) {
       (!search || entry.email.includes(search))
     );
 
-    return route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        entries,
-        counts: { waiting: 1, notified: 1, converted: 0, removed: 0 },
-        total: entries.length,
-        limit: 100,
-        offset: 0,
-      }),
-    });
+    return route.fulfill({ json: {
+      entries,
+      counts: { waiting: 1, notified: 1, converted: 0, removed: 0 },
+      total: entries.length,
+      limit: 100,
+      offset: 0,
+    } });
   });
 
   await page.route(`**/api/v1/orders/${orderId}`, route =>
-    route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        ...order,
-        totals: {
-          ...order.totals,
-          remainingTicketRefundable: 25,
-          breakdown: {
-            ticketSubtotal: 25,
-            organizerFeeTotal: 0,
-            discount: 0,
-            donationTotal: 0,
-            platformFee: 0,
-            processingFee: 0,
-            processingFeeVat: 0,
-          },
+    route.fulfill({ json: {
+      ...order,
+      totals: {
+        ...order.totals,
+        remainingTicketRefundable: 25,
+        breakdown: {
+          ticketSubtotal: 25,
+          organizerFeeTotal: 0,
+          discount: 0,
+          donationTotal: 0,
+          platformFee: 0,
+          processingFee: 0,
+          processingFeeVat: 0,
         },
-        tickets: [
-          {
-            id: attendees[0].ticketId,
-            ticketCode: attendees[0].ticketCode,
-            ticketTypeId: attendees[0].ticketTypeId,
-            ticketType: attendees[0].ticketType,
-            attendeeName: attendees[0].ticketHolder.name,
-            attendeeEmail: attendees[0].ticketHolder.email,
-            status: 'valid',
-            paidAmount: 25,
-            refundBasePrice: 25,
-            refundableAmount: 25,
-            registrationAnswers: attendees[0].registrationAnswers,
-          },
-        ],
-      }),
-    }),
+      },
+      tickets: [
+        {
+          id: attendees[0].ticketId,
+          ticketCode: attendees[0].ticketCode,
+          ticketTypeId: attendees[0].ticketTypeId,
+          ticketType: attendees[0].ticketType,
+          attendeeName: attendees[0].ticketHolder.name,
+          attendeeEmail: attendees[0].ticketHolder.email,
+          status: 'valid',
+          paidAmount: 25,
+          refundBasePrice: 25,
+          refundableAmount: 25,
+          registrationAnswers: attendees[0].registrationAnswers,
+        },
+      ],
+    } }),
   );
 
   await page.route('**/api/v1/orders?*', route =>
-    route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ orders: [order], total: 1 }),
-    }),
+    route.fulfill({ json: { orders: [order], total: 1 } }),
   );
 }
 
@@ -443,21 +376,17 @@ test('filtered orders survive navigation back and forward', async ({ page }) => 
 test('refreshed suspended organiser access removes the active orders view', async ({ page }) => {
   const search = page.getByPlaceholder('Search by order ID, name, email, or promo code...');
   await search.fill('amina');
-  await page.route('**/api/v1/organizers', route => route.fulfill({
-    status: 200,
-    contentType: 'application/json',
-    body: JSON.stringify({ organizers: [{
-      id: organizerId,
-      name: 'Test Organizer',
-      defaultTimezone: 'Europe/London',
-      defaultCurrency: 'GBP',
-      feeTier: 'payg',
-      role: 'owner',
-      status: 'suspended',
-      membershipId: 'membership-1',
-      eventScope: { mode: 'all', eventIds: [] },
-    }] }),
-  }));
+  await page.route('**/api/v1/organizers', route => route.fulfill({ json: { organizers: [{
+    id: organizerId,
+    name: 'Test Organizer',
+    defaultTimezone: 'Europe/London',
+    defaultCurrency: 'GBP',
+    feeTier: 'payg',
+    role: 'owner',
+    status: 'suspended',
+    membershipId: 'membership-1',
+    eventScope: { mode: 'all', eventIds: [] },
+  }] } }));
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('organizer-avatar-updated')));
   await expect(page.getByText('Access Suspended', { exact: true })).toBeVisible();
   await expect(search).toHaveCount(0);
@@ -511,23 +440,19 @@ test('order details exposes ticket-level registration answers', async ({ page })
 test('order attendee edit preserves explicit resend opt-out while email changes', async ({ page }) => {
   await page.route(`**/api/v1/orders/${orderId}/attendee`, async route => {
     expect(route.request().method()).toBe('PATCH');
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        success: true,
-        changed: true,
-        orderId,
-        attendee: {
-          name: 'Amina Buyer',
-          email: 'amina.corrected@example.com',
-          gender: null,
-          age: 29,
-        },
-        ticketsUpdatedCount: 1,
-        resend: { status: 'not_requested' },
-      }),
-    });
+    await route.fulfill({ json: {
+      success: true,
+      changed: true,
+      orderId,
+      attendee: {
+        name: 'Amina Buyer',
+        email: 'amina.corrected@example.com',
+        gender: null,
+        age: 29,
+      },
+      ticketsUpdatedCount: 1,
+      resend: { status: 'not_requested' },
+    } });
   });
 
   await page.getByText('Amina Buyer').first().click();

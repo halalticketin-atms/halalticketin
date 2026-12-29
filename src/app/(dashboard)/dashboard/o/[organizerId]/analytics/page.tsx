@@ -1,6 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useVisibleReportRefresh } from '@/hooks/useVisibleReportRefresh';
+import { buildRevenueSplitLabel, formatCurrency } from '@/lib/format-currency';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Calendar,
@@ -25,22 +27,6 @@ import {
 import api from '@/lib/api';
 import { useOrganizerFromParams } from '@/hooks/useOrganizerFromParams';
 import { buildDashboardPath } from '@/lib/organizer-path';
-
-const REPORT_REFRESH_INTERVAL_MS = 30_000;
-
-function useVisibleReportRefresh(refresh: () => void) {
-  useEffect(() => {
-    const refreshIfVisible = () => {
-      if (document.visibilityState === 'visible') refresh();
-    };
-    const intervalId = window.setInterval(refreshIfVisible, REPORT_REFRESH_INTERVAL_MS);
-    document.addEventListener('visibilitychange', refreshIfVisible);
-    return () => {
-      window.clearInterval(intervalId);
-      document.removeEventListener('visibilitychange', refreshIfVisible);
-    };
-  }, [refresh]);
-}
 
 interface AnalyticsEvent {
   id: string;
@@ -87,47 +73,63 @@ interface AnalyticsResponse {
   eventPerformance: AnalyticsEvent[];
 }
 
-const formatCurrency = (amount: number, currency: string) => {
-  try {
-    return new Intl.NumberFormat('en-GB', { style: 'currency', currency }).format(amount);
-  } catch {
-    return `£${amount.toFixed(2)}`;
-  }
-};
-
-const buildRevenueSplitLabel = (
-  ticketRevenue: number,
-  donationRevenue: number,
-  currency: string
-) => {
-  if (donationRevenue > 0) {
-    return `Tickets ${formatCurrency(ticketRevenue, currency)} • Donations ${formatCurrency(donationRevenue, currency)}`;
-  }
-  // Without donations the split would just repeat the headline figure.
-  return undefined;
-};
-
 // Format large numbers for Y-axis
 const formatAxisValue = (value: number, isRevenue: boolean, currency: string) => {
-  if (isRevenue) {
-    if (value >= 1000) {
-      return `${(value / 1000).toFixed(1)}k`;
-    }
-    return formatCurrency(value, currency).replace(/\.00$/, '');
-  }
-  if (value >= 1000) {
-    return `${(value / 1000).toFixed(1)}k`;
-  }
-  return value.toString();
+  if (value >= 1000) return `${(value / 1000).toFixed(1)}k`;
+  return isRevenue ? formatCurrency(value, currency).replace(/\.00$/, '') : value.toString();
 };
 
-// Generate path with straight lines between points
-const generateSmoothPath = (points: { x: number; y: number }[]): string => {
-  if (points.length === 0) return '';
-  if (points.length === 1) return `M ${points[0].x} ${points[0].y}`;
-
-  return points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
+const metricColors = {
+  blue: 'bg-gradient-to-br from-blue-50 to-cyan-50 dark:from-blue-950/30 dark:to-cyan-950/30 border-blue-100 dark:border-blue-900',
+  indigo: 'bg-gradient-to-br from-indigo-50 to-purple-50 dark:from-indigo-950/30 dark:to-purple-950/30 border-indigo-100 dark:border-indigo-900',
+  green: 'bg-gradient-to-br from-green-50 to-emerald-50 dark:from-green-950/30 dark:to-emerald-950/30 border-green-100 dark:border-green-900',
 };
+
+type Metric = 'revenue' | 'tickets';
+
+function MetricToggle({ value, onChange, compact = false }: {
+  value: Metric;
+  onChange: (metric: Metric) => void;
+  compact?: boolean;
+}) {
+  return (
+    <div className="grid w-full grid-cols-2 gap-1 rounded-lg bg-muted p-1 sm:flex sm:w-auto">
+      {(['revenue', 'tickets'] as const).map(metric => {
+        const Icon = metric === 'revenue' ? DollarSign : Ticket;
+        return (
+          <Button
+            key={metric}
+            variant={value === metric ? 'default' : 'ghost'}
+            size="sm"
+            onClick={() => onChange(metric)}
+            className={compact ? 'h-8 w-full text-xs sm:h-7 sm:w-auto' : 'h-10 w-full px-3 text-xs lg:h-7 sm:w-auto sm:text-sm'}
+          >
+            <Icon className={compact ? 'h-3 w-3 mr-1' : 'h-3.5 w-3.5 mr-1.5'} />
+            {metric === 'revenue' ? 'Revenue' : 'Tickets'}
+          </Button>
+        );
+      })}
+    </div>
+  );
+}
+
+function MetricCard({ title, delay, className, children }: {
+  title: string;
+  delay: number;
+  className: string;
+  children: ReactNode;
+}) {
+  return (
+    <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay }}>
+      <Card className={className}>
+        <CardContent className="p-4 sm:p-6">
+          <p className="text-sm font-medium text-muted-foreground mb-2 truncate">{title}</p>
+          {children}
+        </CardContent>
+      </Card>
+    </motion.div>
+  );
+}
 
 export default function AnalyticsPage() {
   const organizerId = useOrganizerFromParams();
@@ -135,8 +137,8 @@ export default function AnalyticsPage() {
   const [analytics, setAnalytics] = useState<AnalyticsResponse | null>(null);
   const [mounted, setMounted] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
-  const [chartView, setChartView] = useState<'revenue' | 'tickets'>('revenue');
-  const [eventSortBy, setEventSortBy] = useState<'revenue' | 'tickets'>('revenue');
+  const [chartView, setChartView] = useState<Metric>('revenue');
+  const [eventSortBy, setEventSortBy] = useState<Metric>('revenue');
   const [hoveredPoint, setHoveredPoint] = useState<number | null>(null);
   const chartContainerRef = useRef<HTMLDivElement | null>(null);
   const analyticsRequestIdRef = useRef(0);
@@ -244,32 +246,28 @@ export default function AnalyticsPage() {
           analytics.stats.currency
         ),
         icon: DollarSign,
-        cardClass:
-          'bg-gradient-to-br from-blue-50 to-cyan-50 dark:from-blue-950/30 dark:to-cyan-950/30 border-blue-100 dark:border-blue-900',
+        cardClass: metricColors.blue,
         iconClass: 'bg-gradient-to-br from-blue-500 to-cyan-500 text-white shadow-lg',
       },
       {
         title: 'Tickets Sold',
         value: analytics.stats.ticketsSold.toLocaleString(),
         icon: Ticket,
-        cardClass:
-          'bg-gradient-to-br from-indigo-50 to-purple-50 dark:from-indigo-950/30 dark:to-purple-950/30 border-indigo-100 dark:border-indigo-900',
+        cardClass: metricColors.indigo,
         iconClass: 'bg-gradient-to-br from-indigo-500 to-purple-500 text-white shadow-lg',
       },
       {
         title: 'Paid Orders',
         value: analytics.stats.paidOrders.toLocaleString(),
         icon: Check,
-        cardClass:
-          'bg-gradient-to-br from-green-50 to-emerald-50 dark:from-green-950/30 dark:to-emerald-950/30 border-green-100 dark:border-green-900',
+        cardClass: metricColors.green,
         iconClass: 'bg-gradient-to-br from-green-500 to-emerald-500 text-white shadow-lg',
       },
       {
         title: 'Total Events',
         value: analytics.stats.totalEvents.toString(),
         icon: Calendar,
-        cardClass:
-          'bg-gradient-to-br from-indigo-50 to-purple-50 dark:from-indigo-950/30 dark:to-purple-950/30 border-indigo-100 dark:border-indigo-900',
+        cardClass: metricColors.indigo,
         iconClass: 'bg-gradient-to-br from-indigo-500 to-purple-500 text-white shadow-lg',
       },
     ];
@@ -313,15 +311,10 @@ export default function AnalyticsPage() {
     return { avgTicketPrice, peakMonth, growth, avgOrderValue };
   }, [analytics]);
 
-  // Get current month + 5 months before (rolling 6-month window)
   const currentSeries = useMemo(() => {
     if (!analytics) return [];
-
-    const sourceData =
-      chartView === 'revenue' ? analytics.charts.revenueMonthly : analytics.charts.ticketsMonthly;
-
-    // Take the last 6 months (current + 5 before)
-    return sourceData.slice(-6);
+    const { revenueMonthly, ticketsMonthly } = analytics.charts;
+    return (chartView === 'revenue' ? revenueMonthly : ticketsMonthly).slice(-6);
   }, [analytics, chartView]);
 
   // Calculate max value with a minimum floor to avoid division issues
@@ -332,36 +325,18 @@ export default function AnalyticsPage() {
     return Math.ceil(max / magnitude) * magnitude || 100;
   }, [currentSeries]);
 
-  // Generate Y-axis scale values (5 steps)
-  const yAxisValues = useMemo(() => {
-    const steps = 5;
-    const values: number[] = [];
-    for (let i = 0; i <= steps; i++) {
-      values.push(Math.round((maxValue / steps) * (steps - i)));
-    }
-    return values;
-  }, [maxValue]);
+  const yAxisValues = useMemo(
+    () => Array.from({ length: 6 }, (_, index) => Math.round((maxValue / 5) * (5 - index))),
+    [maxValue],
+  );
 
+  const sortField = eventSortBy === 'revenue' ? 'revenue' : 'ticketsSold';
   const topEvents = useMemo(() => {
     if (!analytics) return [];
-    return [...analytics.eventPerformance]
-      .sort((a, b) =>
-        eventSortBy === 'revenue' ? b.revenue - a.revenue : b.ticketsSold - a.ticketsSold
-      )
-      .slice(0, 5);
-  }, [analytics, eventSortBy]);
+    return [...analytics.eventPerformance].sort((a, b) => b[sortField] - a[sortField]).slice(0, 5);
+  }, [analytics, sortField]);
 
-  const maxEventValue =
-    topEvents.length > 0
-      ? eventSortBy === 'revenue'
-        ? topEvents[0].revenue
-        : topEvents[0].ticketsSold
-      : 1;
-
-  const handleEventChange = (value: string) => {
-    setSelectedEvent(value);
-  };
-
+  const maxEventValue = topEvents[0]?.[sortField] ?? 1;
   // Chart color - single consistent color
   const chartColor = chartView === 'revenue' ? '#10b981' : '#3b82f6';
 
@@ -377,8 +352,6 @@ export default function AnalyticsPage() {
 
   // Calculate chart points
   const chartPoints = useMemo(() => {
-    if (currentSeries.length === 0) return [];
-
     return currentSeries.map((point, i) => ({
       x: currentSeries.length === 1 ? plotWidth / 2 : (i / (currentSeries.length - 1)) * plotWidth,
       y: plotHeight - (point.value / maxValue) * plotHeight,
@@ -387,19 +360,13 @@ export default function AnalyticsPage() {
     }));
   }, [currentSeries, maxValue, plotWidth, plotHeight]);
 
-  // Generate smooth curve path
-  const curvePath = useMemo(() => {
-    if (chartPoints.length === 0) return '';
-    return generateSmoothPath(chartPoints);
-  }, [chartPoints]);
-
-  // Generate fill path (curve + bottom edge)
-  const fillPath = useMemo(() => {
-    if (chartPoints.length === 0) return '';
-    const curve = curvePath;
-    return `${curve} L ${chartPoints[chartPoints.length - 1].x} ${plotHeight} L ${chartPoints[0].x} ${plotHeight} Z`;
-  }, [curvePath, chartPoints, plotHeight]);
-
+  const curvePath = useMemo(() => chartPoints.map((point, index) =>
+    `${index === 0 ? 'M' : 'L'} ${point.x} ${point.y}`
+  ).join(' '), [chartPoints]);
+  const fillPath = chartPoints.length
+    ? `${curvePath} L ${chartPoints[chartPoints.length - 1].x} ${plotHeight} L ${chartPoints[0].x} ${plotHeight} Z`
+    : '';
+  const hovered = hoveredPoint === null ? null : chartPoints[hoveredPoint];
   return (
     <div className="min-h-screen overflow-x-hidden bg-muted/30">
       <div className="container max-w-7xl overflow-x-hidden py-8">
@@ -428,7 +395,7 @@ export default function AnalyticsPage() {
           {/* Event Selector */}
           <div className="flex min-w-0 items-center gap-3">
             {mounted ? (
-              <Select value={selectedEvent} onValueChange={handleEventChange}>
+              <Select value={selectedEvent} onValueChange={setSelectedEvent}>
                 <SelectTrigger className="h-12 w-full min-w-0 bg-background sm:w-[280px]">
                   <SelectValue placeholder="Select event" />
                 </SelectTrigger>
@@ -514,27 +481,7 @@ export default function AnalyticsPage() {
                     <CardTitle className="min-w-0 text-lg font-semibold leading-tight">
                       {chartView === 'revenue' ? 'Net Revenue' : 'Tickets Sold'} — Last 6 Months
                     </CardTitle>
-                    {/* Revenue vs Tickets Toggle */}
-                    <div className="grid w-full grid-cols-2 gap-1 rounded-lg bg-muted p-1 sm:flex sm:w-auto">
-                      <Button
-                        variant={chartView === 'revenue' ? 'default' : 'ghost'}
-                        size="sm"
-                        onClick={() => setChartView('revenue')}
-                        className="h-10 w-full px-3 text-xs lg:h-7 sm:w-auto sm:text-sm"
-                      >
-                        <DollarSign className="h-3.5 w-3.5 mr-1.5" />
-                        Revenue
-                      </Button>
-                      <Button
-                        variant={chartView === 'tickets' ? 'default' : 'ghost'}
-                        size="sm"
-                        onClick={() => setChartView('tickets')}
-                        className="h-10 w-full px-3 text-xs lg:h-7 sm:w-auto sm:text-sm"
-                      >
-                        <Ticket className="h-3.5 w-3.5 mr-1.5" />
-                        Tickets
-                      </Button>
-                    </div>
+                    <MetricToggle value={chartView} onChange={setChartView} />
                   </div>
                 </CardHeader>
                 <CardContent className="px-4 sm:px-6">
@@ -673,7 +620,7 @@ export default function AnalyticsPage() {
 
                     {/* Tooltip */}
                     <AnimatePresence>
-                      {hoveredPoint !== null && chartPoints[hoveredPoint] && (
+                      {hovered && (
                         <motion.div
                           initial={{ opacity: 0, y: -5 }}
                           animate={{ opacity: 1, y: 0 }}
@@ -681,15 +628,15 @@ export default function AnalyticsPage() {
                           className="absolute top-4 left-1/2 -translate-x-1/2 bg-popover text-popover-foreground px-3 py-2 rounded-lg shadow-lg border text-center z-10"
                         >
                           <div className="text-xs text-muted-foreground">
-                            {chartPoints[hoveredPoint].label}
+                            {hovered.label}
                           </div>
                           <div className="text-sm font-semibold">
                             {chartView === 'revenue'
                               ? formatCurrency(
-                                  chartPoints[hoveredPoint].value,
+                                  hovered.value,
                                   analytics?.stats.currency ?? 'GBP'
                                 )
-                              : chartPoints[hoveredPoint].value.toLocaleString()}
+                              : hovered.value.toLocaleString()}
                           </div>
                         </motion.div>
                       )}
@@ -711,26 +658,7 @@ export default function AnalyticsPage() {
                     <CardTitle className="min-w-0 text-lg font-semibold leading-tight">
                       Top Performing Events
                     </CardTitle>
-                    <div className="grid w-full grid-cols-2 gap-1 rounded-lg bg-muted p-1 sm:flex sm:w-auto">
-                      <Button
-                        variant={eventSortBy === 'revenue' ? 'default' : 'ghost'}
-                        size="sm"
-                        onClick={() => setEventSortBy('revenue')}
-                        className="h-8 w-full text-xs sm:h-7 sm:w-auto"
-                      >
-                        <DollarSign className="h-3 w-3 mr-1" />
-                        Revenue
-                      </Button>
-                      <Button
-                        variant={eventSortBy === 'tickets' ? 'default' : 'ghost'}
-                        size="sm"
-                        onClick={() => setEventSortBy('tickets')}
-                        className="h-8 w-full text-xs sm:h-7 sm:w-auto"
-                      >
-                        <Ticket className="h-3 w-3 mr-1" />
-                        Tickets
-                      </Button>
-                    </div>
+                    <MetricToggle value={eventSortBy} onChange={setEventSortBy} compact />
                   </div>
                 </CardHeader>
                 <CardContent className="overflow-hidden px-4 sm:px-6">
@@ -741,9 +669,8 @@ export default function AnalyticsPage() {
                   ) : (
                     <div className="space-y-5">
                       {topEvents.map((event, i) => {
-                        const currentValue =
-                          eventSortBy === 'revenue' ? event.revenue : event.ticketsSold;
-                        const percentage = (currentValue / maxEventValue) * 100;
+                        const currentValue = event[sortField];
+                        const percentage = maxEventValue === 0 ? 0 : (currentValue / maxEventValue) * 100;
                         const ticketRevenue =
                           event.ticketRevenue ??
                           Math.max(0, event.revenue - (event.donationRevenue ?? 0));
@@ -836,113 +763,62 @@ export default function AnalyticsPage() {
 
           {/* Right Column - Derived Metrics */}
           <div className="space-y-6">
-            {/* Average Ticket Price */}
-            <motion.div
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.3 }}
-            >
-              <Card className="bg-gradient-to-br from-green-50 to-emerald-50 dark:from-green-950/30 dark:to-emerald-950/30 border-green-100 dark:border-green-900">
-                <CardContent className="p-4 sm:p-6">
-                  <p className="text-sm font-medium text-muted-foreground mb-2 truncate">
-                    Average Ticket Price
+            <MetricCard title="Average Ticket Price" delay={0.3} className={metricColors.green}>
+              <p className="text-2xl sm:text-3xl font-bold break-words">
+                {analytics
+                  ? formatCurrency(derivedMetrics.avgTicketPrice, analytics.stats.currency)
+                  : '—'}
+              </p>
+              <p className="text-xs text-muted-foreground mt-2">Live calculation</p>
+              <p className="text-xs text-muted-foreground mt-1">Based on ticket revenue only</p>
+            </MetricCard>
+            <MetricCard title="Average Order Value" delay={0.35} className={metricColors.blue}>
+              <p className="text-2xl sm:text-3xl font-bold break-words">
+                {analytics
+                  ? formatCurrency(derivedMetrics.avgOrderValue, analytics.stats.currency)
+                  : '—'}
+              </p>
+              <p className="text-xs text-muted-foreground mt-2">Per paid order</p>
+            </MetricCard>
+            <MetricCard title="Peak Sales Month" delay={0.4} className={metricColors.indigo}>
+              {derivedMetrics.peakMonth ? (
+                <>
+                  <p className="text-2xl sm:text-3xl font-bold">
+                    {derivedMetrics.peakMonth.label}
                   </p>
-                  <p className="text-2xl sm:text-3xl font-bold break-words">
-                    {analytics
-                      ? formatCurrency(derivedMetrics.avgTicketPrice, analytics.stats.currency)
-                      : '—'}
+                  <p className="text-sm text-muted-foreground mt-2 break-words">
+                    {formatCurrency(
+                      derivedMetrics.peakMonth.value,
+                      analytics?.stats.currency ?? 'GBP'
+                    )}
                   </p>
-                  <p className="text-xs text-muted-foreground mt-2">Live calculation</p>
-                  <p className="text-xs text-muted-foreground mt-1">Based on ticket revenue only</p>
-                </CardContent>
-              </Card>
-            </motion.div>
-
-            {/* Average Order Value */}
-            <motion.div
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.35 }}
-            >
-              <Card className="bg-gradient-to-br from-blue-50 to-cyan-50 dark:from-blue-950/30 dark:to-cyan-950/30 border-blue-100 dark:border-blue-900">
-                <CardContent className="p-4 sm:p-6">
-                  <p className="text-sm font-medium text-muted-foreground mb-2 truncate">
-                    Average Order Value
-                  </p>
-                  <p className="text-2xl sm:text-3xl font-bold break-words">
-                    {analytics
-                      ? formatCurrency(derivedMetrics.avgOrderValue, analytics.stats.currency)
-                      : '—'}
-                  </p>
-                  <p className="text-xs text-muted-foreground mt-2">Per paid order</p>
-                </CardContent>
-              </Card>
-            </motion.div>
-
-            {/* Peak Sales Month */}
-            <motion.div
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.4 }}
-            >
-              <Card className="bg-gradient-to-br from-indigo-50 to-purple-50 dark:from-indigo-950/30 dark:to-purple-950/30 border-indigo-100 dark:border-indigo-900">
-                <CardContent className="p-4 sm:p-6">
-                  <p className="text-sm font-medium text-muted-foreground mb-2 truncate">
-                    Peak Sales Month
-                  </p>
-                  {derivedMetrics.peakMonth ? (
-                    <>
-                      <p className="text-2xl sm:text-3xl font-bold">
-                        {derivedMetrics.peakMonth.label}
-                      </p>
-                      <p className="text-sm text-muted-foreground mt-2 break-words">
-                        {formatCurrency(
-                          derivedMetrics.peakMonth.value,
-                          analytics?.stats.currency ?? 'GBP'
-                        )}
-                      </p>
-                    </>
-                  ) : (
-                    <p className="text-3xl font-bold text-muted-foreground">—</p>
-                  )}
-                </CardContent>
-              </Card>
-            </motion.div>
-
-            {/* Monthly Growth */}
-            <motion.div
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.5 }}
-            >
-              <Card className="border-border/50">
-                <CardContent className="p-4 sm:p-6">
-                  <p className="text-sm font-medium text-muted-foreground mb-2 truncate">
-                    Net Revenue Growth
-                  </p>
-                  {derivedMetrics.growth ? (
-                    <>
-                      <div className="flex items-center gap-2">
-                        <p
-                          className={`text-2xl sm:text-3xl font-bold ${derivedMetrics.growth.isPositive ? 'text-emerald-500' : 'text-red-500'}`}
-                        >
-                          {derivedMetrics.growth.isPositive ? '+' : ''}
-                          {derivedMetrics.growth.percentage.toFixed(1)}%
-                        </p>
-                        {derivedMetrics.growth.isPositive ? (
-                          <TrendingUp className="h-6 w-6 text-emerald-500" />
-                        ) : (
-                          <TrendingDown className="h-6 w-6 text-red-500" />
-                        )}
-                      </div>
-                      <p className="text-xs text-muted-foreground mt-2">Month over month</p>
-                    </>
-                  ) : (
-                    <p className="text-3xl font-bold text-muted-foreground">—</p>
-                  )}
-                </CardContent>
-              </Card>
-            </motion.div>
+                </>
+              ) : (
+                <p className="text-3xl font-bold text-muted-foreground">—</p>
+              )}
+            </MetricCard>
+            <MetricCard title="Net Revenue Growth" delay={0.5} className="border-border/50">
+              {derivedMetrics.growth ? (
+                <>
+                  <div className="flex items-center gap-2">
+                    <p
+                      className={`text-2xl sm:text-3xl font-bold ${derivedMetrics.growth.isPositive ? 'text-emerald-500' : 'text-red-500'}`}
+                    >
+                      {derivedMetrics.growth.isPositive ? '+' : ''}
+                      {derivedMetrics.growth.percentage.toFixed(1)}%
+                    </p>
+                    {derivedMetrics.growth.isPositive ? (
+                      <TrendingUp className="h-6 w-6 text-emerald-500" />
+                    ) : (
+                      <TrendingDown className="h-6 w-6 text-red-500" />
+                    )}
+                  </div>
+                  <p className="text-xs text-muted-foreground mt-2">Month over month</p>
+                </>
+              ) : (
+                <p className="text-3xl font-bold text-muted-foreground">—</p>
+              )}
+            </MetricCard>
           </div>
         </div>
       </div>

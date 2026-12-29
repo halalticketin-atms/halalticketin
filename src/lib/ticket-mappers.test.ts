@@ -73,239 +73,128 @@ describe('buildDraftFromEventRecord', () => {
 });
 
 describe('mapTicketRecordsToDraft', () => {
-  it('maps sales window ISO values to date and time fields in event timezone', () => {
-    const rows: TicketRecord[] = [
-      {
-        id: '550e8400-e29b-41d4-a716-446655440000',
-        eventId: '550e8400-e29b-41d4-a716-446655440001',
-        name: 'General Admission',
-        description: null,
-        price: '25.00',
-        currency: 'GBP',
-        maxQuantity: 100,
-        minPerOrder: 1,
-        maxPerOrder: 4,
-        type: 'paid',
-        visibility: 'public',
-        salesStart: '2026-03-10T10:15:00.000Z',
-        salesEnd: '2026-03-10T18:45:00.000Z',
-        absorbFee: null,
-        customFee: null,
-        earlyBirdPrice: null,
-        earlyBirdEndDate: null,
-      },
-    ];
+  const ticket: TicketRecord = {
+    id: '550e8400-e29b-41d4-a716-446655440000',
+    eventId: '550e8400-e29b-41d4-a716-446655440001',
+    name: 'General Admission',
+    description: null,
+    price: '25.00',
+    currency: 'GBP',
+    maxQuantity: 100,
+    minPerOrder: 1,
+    maxPerOrder: 4,
+    type: 'paid',
+    visibility: 'public',
+    salesStart: null,
+    salesEnd: null,
+    absorbFee: null,
+    customFee: null,
+    earlyBirdPrice: null,
+    earlyBirdEndDate: null,
+  };
 
-    const [mapped] = mapTicketRecordsToDraft(rows, 'Europe/London');
-    expect(mapped.salesStart).toBe('2026-03-10');
-    expect(mapped.salesStartTime).toBe('10:15');
-    expect(mapped.salesEnd).toBe('2026-03-10');
-    expect(mapped.salesEndTime).toBe('18:45');
+  it('maps sales windows to local date and time fields', () => {
+    const [mapped] = mapTicketRecordsToDraft([{
+      ...ticket,
+      salesStart: '2026-03-10T10:15:00.000Z',
+      salesEnd: '2026-03-10T18:45:00.000Z',
+    }], 'Europe/London');
+
+    expect(mapped).toMatchObject({
+      salesStart: '2026-03-10',
+      salesStartTime: '10:15',
+      salesEnd: '2026-03-10',
+      salesEndTime: '18:45',
+    });
   });
 
-  it('falls back to empty strings for missing sales window values', () => {
-    const rows: TicketRecord[] = [
-      {
-        id: '550e8400-e29b-41d4-a716-446655440002',
-        eventId: '550e8400-e29b-41d4-a716-446655440003',
-        name: 'Donation',
-        description: null,
-        price: '0',
-        currency: 'GBP',
-        maxQuantity: null,
-        minPerOrder: null,
-        maxPerOrder: null,
-        type: 'donation',
-        visibility: 'public',
-        salesStart: null,
-        salesEnd: null,
-        absorbFee: null,
-        customFee: null,
-        earlyBirdPrice: null,
-        earlyBirdEndDate: null,
-      },
-    ];
+  it('leaves missing sales windows blank', () => {
+    const [mapped] = mapTicketRecordsToDraft([{
+      ...ticket,
+      type: 'donation',
+      name: 'Donation',
+      price: '0',
+      maxQuantity: null,
+      minPerOrder: null,
+      maxPerOrder: null,
+    }], 'Europe/London');
 
-    const [mapped] = mapTicketRecordsToDraft(rows, 'Europe/London');
-    expect(mapped.salesStart).toBe('');
-    expect(mapped.salesStartTime).toBe('');
-    expect(mapped.salesEnd).toBe('');
-    expect(mapped.salesEndTime).toBe('');
+    expect(mapped).toMatchObject({ salesStart: '', salesStartTime: '', salesEnd: '', salesEndTime: '' });
   });
 
-  it('maps ticket waitlist exclusions into the editable draft', () => {
-    const rows = [
-      {
-        id: '550e8400-e29b-41d4-a716-446655440004',
-        eventId: '550e8400-e29b-41d4-a716-446655440005',
-        name: 'Early Bird',
-        description: null,
-        price: '15.00',
-        currency: 'GBP',
-        maxQuantity: 10,
-        minPerOrder: 1,
-        maxPerOrder: 2,
-        type: 'paid' as const,
-        visibility: 'public' as const,
-        waitlistEnabled: false,
-        salesStart: null,
-        salesEnd: null,
-        absorbFee: null,
-        customFee: null,
-        earlyBirdPrice: null,
-        earlyBirdEndDate: null,
-      },
-    ];
-
-    const [mapped] = mapTicketRecordsToDraft(rows);
-
+  it('preserves ticket waitlist exclusions', () => {
+    const [mapped] = mapTicketRecordsToDraft([{ ...ticket, waitlistEnabled: false }]);
     expect(mapped.waitlistEnabled).toBe(false);
   });
 });
 
 describe('mapPromoCodeRecordsToDraft', () => {
-  it('maps promo validity ISO values to date and time fields', () => {
-    const rows: PromoCodeRecord[] = [
-      {
-        id: 'promo-1',
-        eventId: '550e8400-e29b-41d4-a716-446655440010',
-        code: 'SAVE10',
-        discountType: 'percentage',
-        discountValue: '10',
-        usageLimit: 100,
-        usageCount: 0,
-        validFrom: '2026-03-10T09:30:00.000Z',
-        validFromHasTime: true,
-        validUntil: '2026-03-12T17:45:00.000Z',
-        validUntilHasTime: true,
-        isActive: true,
-        revealsHiddenTickets: false,
-        applicableTicketTypeIds: null,
-        createdAt: '2026-03-01T00:00:00.000Z',
-        updatedAt: '2026-03-01T00:00:00.000Z',
-      },
-    ];
+  const promo: PromoCodeRecord = {
+    id: 'promo-1',
+    eventId: '550e8400-e29b-41d4-a716-446655440010',
+    code: 'SAVE10',
+    discountType: 'percentage',
+    discountValue: '10',
+    usageLimit: 100,
+    usageCount: 0,
+    validFrom: null,
+    validFromHasTime: false,
+    validUntil: null,
+    validUntilHasTime: false,
+    isActive: true,
+    revealsHiddenTickets: false,
+    applicableTicketTypeIds: null,
+    createdAt: '2026-03-01T00:00:00.000Z',
+    updatedAt: '2026-03-01T00:00:00.000Z',
+  };
 
-    const [mapped] = mapPromoCodeRecordsToDraft(rows, 'Europe/Dublin');
-    expect(mapped.validFrom).toBe('2026-03-10');
-    expect(mapped.validFromTime).toBe('09:30');
-    expect(mapped.validUntil).toBe('2026-03-12');
-    expect(mapped.validUntilTime).toBe('17:45');
+  it.each([
+    {
+      zone: 'Europe/Dublin',
+      validFrom: '2026-03-10T09:30:00.000Z',
+      validUntil: '2026-03-12T17:45:00.000Z',
+      expected: { validFrom: '2026-03-10', validFromTime: '09:30', validUntil: '2026-03-12', validUntilTime: '17:45' },
+    },
+    {
+      zone: 'America/New_York',
+      validFrom: '2026-03-10T13:30:00.000Z',
+      validUntil: '2026-03-10T22:15:00.000Z',
+      expected: { validFrom: '2026-03-10', validFromTime: '09:30', validUntil: '2026-03-10', validUntilTime: '18:15' },
+    },
+  ])('maps timed validity in $zone', ({ zone, validFrom, validUntil, expected }) => {
+    const [mapped] = mapPromoCodeRecordsToDraft([{
+      ...promo, validFrom, validUntil, validFromHasTime: true, validUntilHasTime: true,
+    }], zone);
+    expect(mapped).toMatchObject(expected);
   });
 
-  it('maps promo validity using the supplied event timezone', () => {
-    const rows: PromoCodeRecord[] = [
-      {
-        id: 'promo-ny',
-        eventId: '550e8400-e29b-41d4-a716-446655440012',
-        code: 'MORNING',
-        discountType: 'percentage',
-        discountValue: '15',
-        usageLimit: 50,
-        usageCount: 0,
-        validFrom: '2026-03-10T13:30:00.000Z',
-        validFromHasTime: true,
-        validUntil: '2026-03-10T22:15:00.000Z',
-        validUntilHasTime: true,
-        isActive: true,
-        revealsHiddenTickets: false,
-        applicableTicketTypeIds: null,
-        createdAt: '2026-03-01T00:00:00.000Z',
-        updatedAt: '2026-03-01T00:00:00.000Z',
-      },
-    ];
-
-    const [mapped] = mapPromoCodeRecordsToDraft(rows, 'America/New_York');
-    expect(mapped.validFrom).toBe('2026-03-10');
-    expect(mapped.validFromTime).toBe('09:30');
-    expect(mapped.validUntil).toBe('2026-03-10');
-    expect(mapped.validUntilTime).toBe('18:15');
+  it('leaves missing promo dates and times blank', () => {
+    const [mapped] = mapPromoCodeRecordsToDraft([{
+      ...promo, discountType: 'amount', discountValue: '0', usageLimit: null, revealsHiddenTickets: true,
+    }], 'Europe/London');
+    expect(mapped).toMatchObject({ validFrom: '', validFromTime: '', validUntil: '', validUntilTime: '' });
   });
 
-  it('falls back to empty strings for missing promo validity values', () => {
-    const rows: PromoCodeRecord[] = [
-      {
-        id: 'promo-2',
-        eventId: '550e8400-e29b-41d4-a716-446655440011',
-        code: 'SECRET',
-        discountType: 'amount',
-        discountValue: '0',
-        usageLimit: null,
-        usageCount: 0,
-        validFrom: null,
-        validFromHasTime: false,
-        validUntil: null,
-        validUntilHasTime: false,
-        isActive: true,
-        revealsHiddenTickets: true,
-        applicableTicketTypeIds: null,
-        createdAt: '2026-03-01T00:00:00.000Z',
-        updatedAt: '2026-03-01T00:00:00.000Z',
-      },
-    ];
-
-    const [mapped] = mapPromoCodeRecordsToDraft(rows, 'Europe/London');
-    expect(mapped.validFrom).toBe('');
-    expect(mapped.validFromTime).toBe('');
-    expect(mapped.validUntil).toBe('');
-    expect(mapped.validUntilTime).toBe('');
-  });
-
-  it('keeps promo times blank when backend marks date-only validity', () => {
-    const rows: PromoCodeRecord[] = [
-      {
-        id: 'promo-3',
-        eventId: '550e8400-e29b-41d4-a716-446655440012',
-        code: 'DATEONLY',
-        discountType: 'percentage',
-        discountValue: '15',
-        usageLimit: 20,
-        usageCount: 0,
-        validFrom: '2026-03-10T00:00:00.000Z',
-        validFromHasTime: false,
-        validUntil: '2026-03-12T23:59:59.000Z',
-        validUntilHasTime: false,
-        isActive: true,
-        revealsHiddenTickets: false,
-        applicableTicketTypeIds: null,
-        createdAt: '2026-03-01T00:00:00.000Z',
-        updatedAt: '2026-03-01T00:00:00.000Z',
-      },
-    ];
-
-    const [mapped] = mapPromoCodeRecordsToDraft(rows, 'America/New_York');
-    expect(mapped.validFrom).toBe('2026-03-10');
-    expect(mapped.validFromTime).toBe('');
-    expect(mapped.validUntil).toBe('2026-03-12');
-    expect(mapped.validUntilTime).toBe('');
-  });
-
-  it('uses the event timezone for non-legacy date-only promo boundaries', () => {
-    const rows: PromoCodeRecord[] = [
-      {
-        id: 'promo-4',
-        eventId: '550e8400-e29b-41d4-a716-446655440013',
-        code: 'LOCALDAY',
-        discountType: 'percentage',
-        discountValue: '20',
-        usageLimit: 10,
-        usageCount: 0,
-        validFrom: '2026-03-10T04:00:00.000Z',
-        validFromHasTime: false,
-        validUntil: '2026-03-11T03:59:00.000Z',
-        validUntilHasTime: false,
-        isActive: true,
-        revealsHiddenTickets: false,
-        applicableTicketTypeIds: null,
-        createdAt: '2026-03-01T00:00:00.000Z',
-        updatedAt: '2026-03-01T00:00:00.000Z',
-      },
-    ];
-
-    const [mapped] = mapPromoCodeRecordsToDraft(rows, 'America/New_York');
-    expect(mapped.validFrom).toBe('2026-03-10');
-    expect(mapped.validFromTime).toBe('');
-    expect(mapped.validUntil).toBe('2026-03-10');
-    expect(mapped.validUntilTime).toBe('');
+  it.each([
+    {
+      boundary: 'legacy UTC',
+      validFrom: '2026-03-10T00:00:00.000Z',
+      validUntil: '2026-03-12T23:59:59.000Z',
+      endDate: '2026-03-12',
+    },
+    {
+      boundary: 'event-local',
+      validFrom: '2026-03-10T04:00:00.000Z',
+      validUntil: '2026-03-11T03:59:00.000Z',
+      endDate: '2026-03-10',
+    },
+  ])('keeps date-only validity for $boundary boundaries', ({ validFrom, validUntil, endDate }) => {
+    const [mapped] = mapPromoCodeRecordsToDraft([{ ...promo, validFrom, validUntil }], 'America/New_York');
+    expect(mapped).toMatchObject({
+      validFrom: '2026-03-10',
+      validFromTime: '',
+      validUntil: endDate,
+      validUntilTime: '',
+    });
   });
 });

@@ -14,6 +14,17 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals());
 
+it('preserves check-in pagination on browsers without URLSearchParams.size', async () => {
+    class LegacyParams extends URLSearchParams {}
+    Object.defineProperty(LegacyParams.prototype, 'size', { value: undefined });
+    vi.stubGlobal('URLSearchParams', LegacyParams);
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{"tickets":[]}'));
+    vi.stubGlobal('fetch', fetchMock);
+    const { listCheckInTickets } = await import('./check-in-api');
+    await listCheckInTickets('event', { limit: 100, offset: 100 });
+    expect(fetchMock.mock.calls[0][0]).toMatch(/\/check-in\/tickets\?limit=100&offset=100$/);
+});
+
 async function startPendingRefresh() {
     const session = await import('./api');
     session.setAuthToken('old-access');
@@ -216,6 +227,22 @@ describe('API session refresh ordering', () => {
 });
 
 describe('shared browser credentials', () => {
+    it('can read a public event without storage while keeping previews authenticated', async () => {
+        vi.stubGlobal('window', {
+            get localStorage() { throw new DOMException('Storage blocked', 'SecurityError'); },
+        });
+        const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response('{}'));
+        vi.stubGlobal('fetch', fetchMock);
+        const { fetchPublicEventBySlug } = await import('./events-api');
+
+        await fetchPublicEventBySlug('fixture', { accessCode: 'guest' });
+        const config = fetchMock.mock.calls[0][1]!;
+        expect(config.credentials).toBe('omit');
+        expect(new Headers(config.headers).get('x-event-access-code')).toBe('guest');
+        await expect(fetchPublicEventBySlug('fixture', { preview: true })).rejects.toMatchObject({ name: 'SecurityError' });
+        expect(fetchMock).toHaveBeenCalledOnce();
+    });
+
     it('reconciles non-empty account changes and storage clearing before returning a token', async () => {
         const session = await import('./api');
         session.setAuthToken('account-a');

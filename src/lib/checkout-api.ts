@@ -1,4 +1,4 @@
-import { getBackendErrorDetails, getBackendErrorMessage, parseBackendError } from './api-errors';
+import { getBackendErrorDetails, getBackendErrorMessage, getRetryAfterSeconds, parseBackendError } from './api-errors';
 
 /**
  * Checkout API client for frontend
@@ -114,6 +114,7 @@ export type CheckoutQuoteResult = {
     code?: string;
     message?: string;
     retryAfter?: number;
+    retryable?: boolean;
     issues?: string[];
     adjustedItems?: Array<{ ticketTypeId: string; quantity: number }>;
     unavailableTypes?: string[];
@@ -143,18 +144,7 @@ export async function getCheckoutQuote(
     if (!response.ok) {
       const parsed = parseBackendError(data);
       const details = getBackendErrorDetails<Record<string, unknown>>(data) ?? {};
-      const retryAfterHeader = response.headers.get('retry-after');
-      const retryAfterFromHeader = retryAfterHeader ? Number.parseInt(retryAfterHeader, 10) : NaN;
-      const retryAfterFromBody =
-        typeof (data as { retryAfter?: unknown } | null)?.retryAfter === 'number'
-          ? (data as { retryAfter: number }).retryAfter
-          : typeof (data as { error?: { retryAfter?: unknown } } | null)?.error?.retryAfter ===
-              'number'
-            ? (data as { error: { retryAfter: number } }).error.retryAfter
-            : undefined;
-      const retryAfter =
-        retryAfterFromBody ??
-        (Number.isFinite(retryAfterFromHeader) ? retryAfterFromHeader : undefined);
+      const retryAfter = getRetryAfterSeconds(response, data);
       const fallbackCode =
         typeof (data as { code?: unknown } | null)?.code === 'string'
           ? (data as { code: string }).code
@@ -176,6 +166,7 @@ export async function getCheckoutQuote(
         quote: null,
         error: {
           code: detailCode ?? parsed?.code ?? fallbackCode,
+          retryable: response.status >= 500,
           message: parsed?.message ?? fallbackMessage,
           retryAfter,
           issues: Array.isArray(details.issues)
@@ -194,6 +185,7 @@ export async function getCheckoutQuote(
       quote: null,
       error: {
         message: 'Failed to load quote',
+        retryable: true,
       },
     };
   }
@@ -264,63 +256,6 @@ export async function createCheckoutSession(
 }
 
 /**
- * Get order status (for polling after checkout)
- */
-export async function getOrderStatus(orderId: string, access?: string, sessionId?: string): Promise<{
-  orderId: string;
-  status: string;
-  isPending?: boolean;
-  totalAmount: number;
-  currency: string;
-  organizerId: string;
-  eventId: string;
-  organizerName: string | null;
-  organizerContactEmail: string | null;
-  metaPixelId: string | null;
-  metaEventId?: string | null;
-  tiktokEventId?: string | null;
-  tracking?: {
-    googleAnalyticsMeasurementId?: string | null;
-    tiktokPixelId?: string | null;
-    googleAds?: {
-      conversionId?: string | null;
-      purchaseConversionLabel?: string | null;
-    } | null;
-  } | null;
-  trackingItems?: Array<{
-    ticketTypeId: string;
-    ticketName?: string | null;
-    quantity: number;
-    unitPrice: number;
-  }>;
-  tickets?: Array<{
-    id: string;
-    ticketCode: string;
-    ticketType: string;
-    attendeeName: string | null;
-    attendeeEmail: string | null;
-    giftStatus?: 'pending_claim' | 'claimed' | 'expired' | null;
-    giftClaimUrl?: string | null;
-  }>;
-} | null> {
-  try {
-    const proof = access ?? sessionId;
-    const response = await fetch(`${API_URL}/api/v1/orders/${orderId}/status`, {
-      headers: proof ? { Authorization: `Bearer ${proof}` } : undefined,
-    });
-
-    if (!response.ok) {
-      return null;
-    }
-
-    return response.json();
-  } catch (error) {
-    console.error('Failed to get order status:', error);
-    return null;
-  }
-}
-
-/**
  * Handle checkout flow - returns true if redirecting to Stripe
  */
 export async function handleCheckout(
@@ -367,7 +302,7 @@ export async function handleCheckout(
 
   // Paid order - redirect to Stripe
   if (result.checkoutUrl) {
-    if (result.orderId && typeof sessionStorage !== 'undefined') {
+    if (result.orderId) {
       try {
         sessionStorage.setItem(`checkout_email_${result.orderId}`, request.attendeeEmail);
       } catch {

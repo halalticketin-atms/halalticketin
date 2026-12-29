@@ -1,5 +1,7 @@
 'use client';
 
+import { AVATAR_ACCEPT, getAvatarError } from '@/lib/avatar';
+
 import { useState, useEffect, useRef, type ChangeEvent } from 'react';
 import Image from 'next/image';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
@@ -121,13 +123,63 @@ const ga4SettingsFromIntegration = (organizerId: string, integration?: TrackingI
     };
 };
 
-const ALLOWED_AVATAR_MIME_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'] as const;
-const AVATAR_ACCEPT = ALLOWED_AVATAR_MIME_TYPES.join(',');
-
 const MARKETING_SECTION_CLASS =
     'rounded-lg border border-cyan-200/70 border-l-4 border-l-(--brand-cyan) bg-cyan-50/25 p-5 dark:border-cyan-900/70 dark:border-l-(--brand-cyan) dark:bg-cyan-950/10';
 const MARKETING_FIELD_CLASS =
     'space-y-3 rounded-lg border border-cyan-100 bg-background/85 p-4 dark:border-cyan-900/60';
+
+function SaveStatus({ status, saved, error }: {
+    status: 'success' | 'error' | null;
+    saved: string;
+    error: string;
+}) {
+    if (!status) return null;
+    return status === 'success' ? (
+        <p className="text-sm text-green-600 flex items-center gap-1">
+            <Check className="h-4 w-4" />
+            {saved}
+        </p>
+    ) : (
+        <p className="text-sm text-destructive flex items-center gap-1">
+            <AlertCircle className="h-4 w-4" />
+            {error}
+        </p>
+    );
+}
+
+function MarketingActions({
+    saving, saveLabel, onSave, saveDisabled, clearLabel = 'Clear', onClear, clearDisabled, children,
+}: {
+    saving: boolean;
+    saveLabel: string;
+    onSave: () => void;
+    saveDisabled: boolean;
+    clearLabel?: string;
+    onClear: () => void;
+    clearDisabled: boolean;
+    children?: React.ReactNode;
+}) {
+    return (
+        <div className="flex flex-wrap gap-3">
+            <Button variant="outline" onClick={onClear} disabled={saving || clearDisabled} className="rounded-xl">
+                {clearLabel}
+            </Button>
+            {children}
+            <Button
+                onClick={onSave}
+                disabled={saving || saveDisabled}
+                className="bg-linear-to-r from-(--brand-cyan) to-(--brand-teal) text-white hover:opacity-90 transition-all shadow-lg hover:shadow-xl px-8 rounded-xl disabled:opacity-50"
+            >
+                {saving ? (
+                    <>
+                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                        Saving...
+                    </>
+                ) : saveLabel}
+            </Button>
+        </div>
+    );
+}
 
 export default function SettingsPage() {
     const router = useRouter();
@@ -436,16 +488,9 @@ export default function SettingsPage() {
         const file = e.target.files?.[0];
         if (!file) return;
 
-        // Validate file type
-        if (!ALLOWED_AVATAR_MIME_TYPES.includes(file.type as (typeof ALLOWED_AVATAR_MIME_TYPES)[number])) {
-            setAvatarError('Please upload a JPG, PNG, GIF, or WebP image');
-            setAvatarUploadStatus('error');
-            return;
-        }
-
-        // Validate file size (max 5MB)
-        if (file.size > 5 * 1024 * 1024) {
-            setAvatarError('Image must be 5MB or less');
+        const validationError = getAvatarError(file);
+        if (validationError) {
+            setAvatarError(validationError);
             setAvatarUploadStatus('error');
             return;
         }
@@ -501,13 +546,9 @@ export default function SettingsPage() {
         const file = e.target.files?.[0];
         if (!file) return;
 
-        // Validate file type and size
-        if (!ALLOWED_AVATAR_MIME_TYPES.includes(file.type as (typeof ALLOWED_AVATAR_MIME_TYPES)[number])) {
-            setOrgAvatarError('Please upload a JPG, PNG, GIF, or WebP image');
-            return;
-        }
-        if (file.size > 5 * 1024 * 1024) {
-            setOrgAvatarError('Image must be 5MB or less');
+        const validationError = getAvatarError(file);
+        if (validationError) {
+            setOrgAvatarError(validationError);
             return;
         }
 
@@ -971,6 +1012,58 @@ export default function SettingsPage() {
         );
     }
 
+    const renderOrganizerPicker = () => activeOrganizers.length > 1 && (
+        <Select value={activeOrganizerId ?? undefined} onValueChange={setActiveOrganizerId}>
+            <SelectTrigger className="w-full sm:w-auto border-0 bg-transparent p-0 h-auto shadow-none focus:ring-0 [&>svg]:hidden">
+                <OrgBadge
+                    name={currentOrganizer?.name || 'Select'}
+                    avatarUrl={currentOrganizer?.avatarUrl}
+                    showChevron
+                    size="sm"
+                    className="hover:shadow-md transition-shadow cursor-pointer"
+                />
+            </SelectTrigger>
+            <SelectContent>
+                {activeOrganizers.map((org) => {
+                    const color = getOrgColor(org.name);
+                    return (
+                        <SelectItem key={org.id} value={org.id} className="p-2">
+                            <div className="flex items-center gap-2">
+                                {org.avatarUrl ? (
+                                    <Image
+                                        src={org.avatarUrl}
+                                        alt={org.name}
+                                        width={24}
+                                        height={24}
+                                        className="h-6 w-6 rounded-full object-cover"
+                                    />
+                                ) : (
+                                    <div className={cn(
+                                        'h-6 w-6 rounded-full flex items-center justify-center text-white text-xs font-bold',
+                                        activeTab === 'marketing' || activeTab === 'payments' ? 'bg-linear-to-br' : 'bg-gradient-to-br',
+                                        color.gradient
+                                    )}>
+                                        {org.name.charAt(0).toUpperCase()}
+                                    </div>
+                                )}
+                                <span>{org.name}</span>
+                            </div>
+                        </SelectItem>
+                    );
+                })}
+            </SelectContent>
+        </Select>
+    );
+
+    const editNotice = !canEditOrgSettings && (
+        <div className="flex items-center gap-3 p-4 rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800">
+            <AlertCircle className="h-5 w-5 text-amber-600 dark:text-amber-400 shrink-0" />
+            <p className="text-sm text-amber-800 dark:text-amber-200">
+                Only owners and co-owners can edit organization settings. Contact the team owner for changes.
+            </p>
+        </div>
+    );
+
     return (
         <>
             <div className="container py-8">
@@ -1201,57 +1294,10 @@ export default function SettingsPage() {
                                                 Update your public organiser profile
                                             </p>
                                         </div>
-                                        {activeOrganizers.length > 1 && (
-                                            <Select value={activeOrganizerId} onValueChange={setActiveOrganizerId}>
-                                                <SelectTrigger className="w-full sm:w-auto border-0 bg-transparent p-0 h-auto shadow-none focus:ring-0 [&>svg]:hidden">
-                                                    <OrgBadge
-                                                        name={currentOrganizer?.name || 'Select'}
-                                                        avatarUrl={currentOrganizer?.avatarUrl}
-                                                        showChevron
-                                                        size="sm"
-                                                        className="hover:shadow-md transition-shadow cursor-pointer"
-                                                    />
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    {activeOrganizers.map((org) => {
-                                                        const color = getOrgColor(org.name);
-                                                        return (
-                                                            <SelectItem key={org.id} value={org.id} className="p-2">
-                                                                <div className="flex items-center gap-2">
-                                                                    {org.avatarUrl ? (
-                                                                        <Image
-                                                                            src={org.avatarUrl}
-                                                                            alt={org.name}
-                                                                            width={24}
-                                                                            height={24}
-                                                                            className="h-6 w-6 rounded-full object-cover"
-                                                                        />
-                                                                    ) : (
-                                                                        <div className={cn(
-                                                                            'h-6 w-6 rounded-full bg-gradient-to-br flex items-center justify-center text-white text-xs font-bold',
-                                                                            color.gradient
-                                                                        )}>
-                                                                            {org.name.charAt(0).toUpperCase()}
-                                                                        </div>
-                                                                    )}
-                                                                    <span>{org.name}</span>
-                                                                </div>
-                                                            </SelectItem>
-                                                        );
-                                                    })}
-                                                </SelectContent>
-                                            </Select>
-                                        )}
+                                        {renderOrganizerPicker()}
                                     </div>
 
-                                    {!canEditOrgSettings && (
-                                        <div className="flex items-center gap-3 p-4 rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800">
-                                            <AlertCircle className="h-5 w-5 text-amber-600 dark:text-amber-400 shrink-0" />
-                                            <p className="text-sm text-amber-800 dark:text-amber-200">
-                                                Only owners and co-owners can edit organization settings. Contact the team owner for changes.
-                                            </p>
-                                        </div>
-                                    )}
+                                    {editNotice}
 
                                     {/* Two-column grid on desktop */}
                                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -1397,61 +1443,33 @@ export default function SettingsPage() {
                                                     <h3 className="text-sm font-medium text-foreground">Social Links</h3>
                                                 </div>
                                                 <div className="p-4 space-y-4">
-                                                    <div className="space-y-1.5">
-                                                        <Label htmlFor="org-instagram" className="text-xs text-muted-foreground uppercase tracking-wide flex items-center gap-1.5">
-                                                            <Instagram className="h-3 w-3" /> Instagram
-                                                        </Label>
-                                                        <Input
-                                                            id="org-instagram"
-                                                            type="url"
-                                                            className="h-10"
-                                                            placeholder="https://instagram.com/yourprofile"
-                                                            value={organizerProfileForm.instagram}
-                                                            onChange={(e) => setOrganizerProfileForm(prev => ({ ...prev, instagram: e.target.value }))}
-                                                        />
-                                                    </div>
-                                                    <div className="space-y-1.5">
-                                                        <Label htmlFor="org-tiktok" className="text-xs text-muted-foreground uppercase tracking-wide flex items-center gap-1.5">
-                                                            <svg className="h-3 w-3" viewBox="0 0 24 24" fill="currentColor">
-                                                                <path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64 2.93 2.93 0 0 1 .88.13V9.4a6.84 6.84 0 0 0-1-.05A6.33 6.33 0 0 0 5 20.1a6.34 6.34 0 0 0 10.86-4.43v-7a8.16 8.16 0 0 0 4.77 1.52v-3.4a4.85 4.85 0 0 1-1-.1z" />
-                                                            </svg>
-                                                            TikTok
-                                                        </Label>
-                                                        <Input
-                                                            id="org-tiktok"
-                                                            type="url"
-                                                            className="h-10"
-                                                            placeholder="https://tiktok.com/@yourprofile"
-                                                            value={organizerProfileForm.tiktok}
-                                                            onChange={(e) => setOrganizerProfileForm(prev => ({ ...prev, tiktok: e.target.value }))}
-                                                        />
-                                                    </div>
-                                                    <div className="space-y-1.5">
-                                                        <Label htmlFor="org-linkedin" className="text-xs text-muted-foreground uppercase tracking-wide flex items-center gap-1.5">
-                                                            <Linkedin className="h-3 w-3" /> LinkedIn
-                                                        </Label>
-                                                        <Input
-                                                            id="org-linkedin"
-                                                            type="url"
-                                                            className="h-10"
-                                                            placeholder="https://linkedin.com/in/yourprofile"
-                                                            value={organizerProfileForm.linkedin}
-                                                            onChange={(e) => setOrganizerProfileForm(prev => ({ ...prev, linkedin: e.target.value }))}
-                                                        />
-                                                    </div>
-                                                    <div className="space-y-1.5">
-                                                        <Label htmlFor="org-youtube" className="text-xs text-muted-foreground uppercase tracking-wide flex items-center gap-1.5">
-                                                            <Youtube className="h-3 w-3" /> YouTube
-                                                        </Label>
-                                                        <Input
-                                                            id="org-youtube"
-                                                            type="url"
-                                                            className="h-10"
-                                                            placeholder="https://youtube.com/@yourchannel"
-                                                            value={organizerProfileForm.youtube}
-                                                            onChange={(e) => setOrganizerProfileForm(prev => ({ ...prev, youtube: e.target.value }))}
-                                                        />
-                                                    </div>
+                                                    {([
+                                                        { key: 'instagram', label: 'Instagram', placeholder: 'https://instagram.com/yourprofile', icon: <Instagram className="h-3 w-3" /> },
+                                                        {
+                                                            key: 'tiktok', label: 'TikTok', placeholder: 'https://tiktok.com/@yourprofile',
+                                                            icon: (
+                                                                <svg className="h-3 w-3" viewBox="0 0 24 24" fill="currentColor">
+                                                                    <path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64 2.93 2.93 0 0 1 .88.13V9.4a6.84 6.84 0 0 0-1-.05A6.33 6.33 0 0 0 5 20.1a6.34 6.34 0 0 0 10.86-4.43v-7a8.16 8.16 0 0 0 4.77 1.52v-3.4a4.85 4.85 0 0 1-1-.1z" />
+                                                                </svg>
+                                                            ),
+                                                        },
+                                                        { key: 'linkedin', label: 'LinkedIn', placeholder: 'https://linkedin.com/in/yourprofile', icon: <Linkedin className="h-3 w-3" /> },
+                                                        { key: 'youtube', label: 'YouTube', placeholder: 'https://youtube.com/@yourchannel', icon: <Youtube className="h-3 w-3" /> },
+                                                    ] as const).map(({ key, label, placeholder, icon }) => (
+                                                        <div key={key} className="space-y-1.5">
+                                                            <Label htmlFor={`org-${key}`} className="text-xs text-muted-foreground uppercase tracking-wide flex items-center gap-1.5">
+                                                                {icon} {label}
+                                                            </Label>
+                                                            <Input
+                                                                id={`org-${key}`}
+                                                                type="url"
+                                                                className="h-10"
+                                                                placeholder={placeholder}
+                                                                value={organizerProfileForm[key]}
+                                                                onChange={(e) => setOrganizerProfileForm(prev => ({ ...prev, [key]: e.target.value }))}
+                                                            />
+                                                        </div>
+                                                    ))}
                                                 </div>
                                             </div>
 
@@ -1521,57 +1539,10 @@ export default function SettingsPage() {
                                                 Set the default currency for new events
                                             </p>
                                         </div>
-                                        {activeOrganizers.length > 1 && (
-                                            <Select value={activeOrganizerId} onValueChange={setActiveOrganizerId}>
-                                                <SelectTrigger className="w-full sm:w-auto border-0 bg-transparent p-0 h-auto shadow-none focus:ring-0 [&>svg]:hidden">
-                                                    <OrgBadge
-                                                        name={currentOrganizer?.name || 'Select'}
-                                                        avatarUrl={currentOrganizer?.avatarUrl}
-                                                        showChevron
-                                                        size="sm"
-                                                        className="hover:shadow-md transition-shadow cursor-pointer"
-                                                    />
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    {activeOrganizers.map((org) => {
-                                                        const color = getOrgColor(org.name);
-                                                        return (
-                                                            <SelectItem key={org.id} value={org.id} className="p-2">
-                                                                <div className="flex items-center gap-2">
-                                                                    {org.avatarUrl ? (
-                                                                        <Image
-                                                                            src={org.avatarUrl}
-                                                                            alt={org.name}
-                                                                            width={24}
-                                                                            height={24}
-                                                                            className="h-6 w-6 rounded-full object-cover"
-                                                                        />
-                                                                    ) : (
-                                                                        <div className={cn(
-                                                                            'h-6 w-6 rounded-full bg-gradient-to-br flex items-center justify-center text-white text-xs font-bold',
-                                                                            color.gradient
-                                                                        )}>
-                                                                            {org.name.charAt(0).toUpperCase()}
-                                                                        </div>
-                                                                    )}
-                                                                    <span>{org.name}</span>
-                                                                </div>
-                                                            </SelectItem>
-                                                        );
-                                                    })}
-                                                </SelectContent>
-                                            </Select>
-                                        )}
+                                        {renderOrganizerPicker()}
                                     </div>
 
-                                    {!canEditOrgSettings && (
-                                        <div className="flex items-center gap-3 p-4 rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800">
-                                            <AlertCircle className="h-5 w-5 text-amber-600 dark:text-amber-400 shrink-0" />
-                                            <p className="text-sm text-amber-800 dark:text-amber-200">
-                                                Only owners and co-owners can edit organization settings. Contact the team owner for changes.
-                                            </p>
-                                        </div>
-                                    )}
+                                    {editNotice}
 
                                     <div className="space-y-5 max-w-xl">
                                         <div className="rounded-xl border border-border/60 bg-card/50 overflow-hidden">
@@ -1639,57 +1610,10 @@ export default function SettingsPage() {
                                                 Configure the tracking signals Halal Ticketin can send for this organiser.
                                             </p>
                                         </div>
-                                        {activeOrganizers.length > 1 && (
-                                            <Select value={activeOrganizerId} onValueChange={setActiveOrganizerId}>
-                                                <SelectTrigger className="w-full sm:w-auto border-0 bg-transparent p-0 h-auto shadow-none focus:ring-0 [&>svg]:hidden">
-                                                    <OrgBadge
-                                                        name={currentOrganizer?.name || 'Select'}
-                                                        avatarUrl={currentOrganizer?.avatarUrl}
-                                                        showChevron
-                                                        size="sm"
-                                                        className="hover:shadow-md transition-shadow cursor-pointer"
-                                                    />
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    {activeOrganizers.map((org) => {
-                                                        const color = getOrgColor(org.name);
-                                                        return (
-                                                            <SelectItem key={org.id} value={org.id} className="p-2">
-                                                                <div className="flex items-center gap-2">
-                                                                    {org.avatarUrl ? (
-                                                                        <Image
-                                                                            src={org.avatarUrl}
-                                                                            alt={org.name}
-                                                                            width={24}
-                                                                            height={24}
-                                                                            className="h-6 w-6 rounded-full object-cover"
-                                                                        />
-                                                                    ) : (
-                                                                        <div className={cn(
-                                                                            'h-6 w-6 rounded-full bg-linear-to-br flex items-center justify-center text-white text-xs font-bold',
-                                                                            color.gradient
-                                                                        )}>
-                                                                            {org.name.charAt(0).toUpperCase()}
-                                                                        </div>
-                                                                    )}
-                                                                    <span>{org.name}</span>
-                                                                </div>
-                                                            </SelectItem>
-                                                        );
-                                                    })}
-                                                </SelectContent>
-                                            </Select>
-                                        )}
+                                        {renderOrganizerPicker()}
                                     </div>
 
-                                    {!canEditOrgSettings && (
-                                        <div className="flex items-center gap-3 p-4 rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800">
-                                            <AlertCircle className="h-5 w-5 text-amber-600 dark:text-amber-400 shrink-0" />
-                                            <p className="text-sm text-amber-800 dark:text-amber-200">
-                                                Only owners and co-owners can edit organization settings. Contact the team owner for changes.
-                                            </p>
-                                        </div>
-                                    )}
+                                    {editNotice}
 
                                     <div className="space-y-6 max-w-3xl">
                                         <section className={MARKETING_SECTION_CLASS}>
@@ -1714,43 +1638,20 @@ export default function SettingsPage() {
                                                             className="glass-surface backdrop-blur-sm rounded-xl transition-all placeholder:text-slate-500"
                                                             placeholder="e.g. 123456789012345"
                                                         />
-                                                        {metaPixelStatus === 'success' && (
-                                                            <p className="text-sm text-green-600 flex items-center gap-1">
-                                                                <Check className="h-4 w-4" />
-                                                                Pixel ID saved.
-                                                            </p>
-                                                        )}
-                                                        {metaPixelStatus === 'error' && (
-                                                            <p className="text-sm text-destructive flex items-center gap-1">
-                                                                <AlertCircle className="h-4 w-4" />
-                                                                {metaPixelError || 'Unable to save Pixel ID.'}
-                                                            </p>
-                                                        )}
+                                                        <SaveStatus
+                                                            status={metaPixelStatus}
+                                                            saved="Pixel ID saved."
+                                                            error={metaPixelError || 'Unable to save Pixel ID.'}
+                                                        />
                                                     </div>
-                                                    <div className="flex flex-wrap gap-3">
-                                                        <Button
-                                                            variant="outline"
-                                                            onClick={() => setMetaPixelInput('')}
-                                                            disabled={isSavingMetaPixel || (!metaPixelInput && !currentOrganizer?.metaPixelId)}
-                                                            className="rounded-xl"
-                                                        >
-                                                            Clear
-                                                        </Button>
-                                                        <Button
-                                                            onClick={handleSaveMetaPixel}
-                                                            disabled={isSavingMetaPixel || !metaPixelChanged}
-                                                            className="bg-linear-to-r from-(--brand-cyan) to-(--brand-teal) text-white hover:opacity-90 transition-all shadow-lg hover:shadow-xl px-8 rounded-xl disabled:opacity-50"
-                                                        >
-                                                            {isSavingMetaPixel ? (
-                                                                <>
-                                                                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                                                                    Saving...
-                                                                </>
-                                                            ) : (
-                                                                'Save Pixel'
-                                                            )}
-                                                        </Button>
-                                                    </div>
+                                                    <MarketingActions
+                                                        saving={isSavingMetaPixel}
+                                                        saveLabel="Save Pixel"
+                                                        onSave={handleSaveMetaPixel}
+                                                        saveDisabled={!metaPixelChanged}
+                                                        onClear={() => setMetaPixelInput('')}
+                                                        clearDisabled={!metaPixelInput && !currentOrganizer?.metaPixelId}
+                                                    />
                                                 </div>
 
                                                 <div className={MARKETING_FIELD_CLASS}>
@@ -1776,43 +1677,21 @@ export default function SettingsPage() {
                                                                 Connected (••••{currentOrganizer?.metaCapiTokenLast4})
                                                             </p>
                                                         )}
-                                                        {metaCapiStatus === 'success' && (
-                                                            <p className="text-sm text-green-600 flex items-center gap-1">
-                                                                <Check className="h-4 w-4" />
-                                                                Token saved.
-                                                            </p>
-                                                        )}
-                                                        {metaCapiStatus === 'error' && (
-                                                            <p className="text-sm text-destructive flex items-center gap-1">
-                                                                <AlertCircle className="h-4 w-4" />
-                                                                {metaCapiError || 'Unable to save token.'}
-                                                            </p>
-                                                        )}
+                                                        <SaveStatus
+                                                            status={metaCapiStatus}
+                                                            saved="Token saved."
+                                                            error={metaCapiError || 'Unable to save token.'}
+                                                        />
                                                     </div>
-                                                    <div className="flex flex-wrap gap-3">
-                                                        <Button
-                                                            variant="outline"
-                                                            onClick={() => handleSaveMetaCapiToken(true)}
-                                                            disabled={isSavingMetaCapiToken || !metaCapiConnected}
-                                                            className="rounded-xl"
-                                                        >
-                                                            Remove token
-                                                        </Button>
-                                                        <Button
-                                                            onClick={() => handleSaveMetaCapiToken(false)}
-                                                            disabled={isSavingMetaCapiToken || metaCapiTokenInput.trim() === ''}
-                                                            className="bg-linear-to-r from-(--brand-cyan) to-(--brand-teal) text-white hover:opacity-90 transition-all shadow-lg hover:shadow-xl px-8 rounded-xl disabled:opacity-50"
-                                                        >
-                                                            {isSavingMetaCapiToken ? (
-                                                                <>
-                                                                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                                                                    Saving...
-                                                                </>
-                                                            ) : (
-                                                                'Save Token'
-                                                            )}
-                                                        </Button>
-                                                    </div>
+                                                    <MarketingActions
+                                                        saving={isSavingMetaCapiToken}
+                                                        saveLabel="Save Token"
+                                                        onSave={() => handleSaveMetaCapiToken(false)}
+                                                        saveDisabled={metaCapiTokenInput.trim() === ''}
+                                                        clearLabel="Remove token"
+                                                        onClear={() => handleSaveMetaCapiToken(true)}
+                                                        clearDisabled={!metaCapiConnected}
+                                                    />
                                                 </div>
                                             </div>
                                         </section>
@@ -1866,28 +1745,21 @@ export default function SettingsPage() {
                                                                 >Google setup instructions</a>
                                                             </p>
                                                         </div>
-                                                        {ga4Status === 'success' && (
-                                                            <p className="text-sm text-green-600 flex items-center gap-1">
-                                                                <Check className="h-4 w-4" />
-                                                                Google Analytics settings saved.
-                                                            </p>
-                                                        )}
-                                                        {ga4Status === 'error' && (
-                                                            <p className="text-sm text-destructive flex items-center gap-1">
-                                                                <AlertCircle className="h-4 w-4" />
-                                                                {ga4Error || 'Unable to save Google Analytics settings.'}
-                                                            </p>
-                                                        )}
+                                                        <SaveStatus
+                                                            status={ga4Status}
+                                                            saved="Google Analytics settings saved."
+                                                            error={ga4Error || 'Unable to save Google Analytics settings.'}
+                                                        />
                                                     </div>
-                                                    <div className="flex flex-wrap gap-3">
-                                                        <Button
-                                                            variant="outline"
-                                                            onClick={() => updateGa4Inputs({ measurementId: '', apiSecret: '' })}
-                                                            disabled={isSavingGa4 || (!ga4MeasurementInput && !currentGa4MeasurementId)}
-                                                            className="rounded-xl"
-                                                        >
-                                                            Clear
-                                                        </Button>
+                                                    <MarketingActions
+                                                        saving={isSavingGa4}
+                                                        saveLabel={ga4ApiSecretInput.trim() && !currentGa4ApiSecretLast4
+                                                            ? 'Enable GA4 purchase reporting' : 'Save GA4'}
+                                                        onSave={() => handleSaveGa4()}
+                                                        saveDisabled={!ga4Changed}
+                                                        onClear={() => updateGa4Inputs({ measurementId: '', apiSecret: '' })}
+                                                        clearDisabled={!ga4MeasurementInput && !currentGa4MeasurementId}
+                                                    >
                                                         {currentGa4ApiSecretLast4 && (
                                                             <Button
                                                                 variant="outline"
@@ -1898,23 +1770,7 @@ export default function SettingsPage() {
                                                                 Disable server reporting
                                                             </Button>
                                                         )}
-                                                        <Button
-                                                            onClick={() => handleSaveGa4()}
-                                                            disabled={isSavingGa4 || !ga4Changed}
-                                                            className="bg-linear-to-r from-(--brand-cyan) to-(--brand-teal) text-white hover:opacity-90 transition-all shadow-lg hover:shadow-xl px-8 rounded-xl disabled:opacity-50"
-                                                        >
-                                                            {isSavingGa4 ? (
-                                                                <>
-                                                                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                                                                    Saving...
-                                                                </>
-                                                            ) : (
-                                                                ga4ApiSecretInput.trim() && !currentGa4ApiSecretLast4
-                                                                    ? 'Enable GA4 purchase reporting'
-                                                                    : 'Save GA4'
-                                                            )}
-                                                        </Button>
-                                                    </div>
+                                                    </MarketingActions>
                                                 </div>
 
                                                 <div className={MARKETING_FIELD_CLASS}>
@@ -1950,52 +1806,24 @@ export default function SettingsPage() {
                                                                 placeholder="abcDEFghiJKL"
                                                             />
                                                         </div>
-                                                        {googleAdsStatus === 'success' && (
-                                                            <p className="text-sm text-green-600 flex items-center gap-1">
-                                                                <Check className="h-4 w-4" />
-                                                                Google Ads conversion saved.
-                                                            </p>
-                                                        )}
-                                                        {googleAdsStatus === 'error' && (
-                                                            <p className="text-sm text-destructive flex items-center gap-1">
-                                                                <AlertCircle className="h-4 w-4" />
-                                                                {googleAdsError || 'Unable to save Google Ads conversion.'}
-                                                            </p>
-                                                        )}
+                                                        <SaveStatus
+                                                            status={googleAdsStatus}
+                                                            saved="Google Ads conversion saved."
+                                                            error={googleAdsError || 'Unable to save Google Ads conversion.'}
+                                                        />
                                                     </div>
-                                                    <div className="flex flex-wrap gap-3">
-                                                        <Button
-                                                            variant="outline"
-                                                            onClick={() => {
-                                                                setGoogleAdsConversionInput('');
-                                                                setGoogleAdsPurchaseLabelInput('');
-                                                            }}
-                                                            disabled={
-                                                                isSavingGoogleAds ||
-                                                                (!googleAdsConversionInput &&
-                                                                    !googleAdsPurchaseLabelInput &&
-                                                                    !currentGoogleAdsConversionId &&
-                                                                    !currentGoogleAdsPurchaseLabel)
-                                                            }
-                                                            className="rounded-xl"
-                                                        >
-                                                            Clear
-                                                        </Button>
-                                                        <Button
-                                                            onClick={handleSaveGoogleAds}
-                                                            disabled={isSavingGoogleAds || !googleAdsChanged}
-                                                            className="bg-linear-to-r from-(--brand-cyan) to-(--brand-teal) text-white hover:opacity-90 transition-all shadow-lg hover:shadow-xl px-8 rounded-xl disabled:opacity-50"
-                                                        >
-                                                            {isSavingGoogleAds ? (
-                                                                <>
-                                                                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                                                                    Saving...
-                                                                </>
-                                                            ) : (
-                                                                'Save Google Ads'
-                                                            )}
-                                                        </Button>
-                                                    </div>
+                                                    <MarketingActions
+                                                        saving={isSavingGoogleAds}
+                                                        saveLabel="Save Google Ads"
+                                                        onSave={handleSaveGoogleAds}
+                                                        saveDisabled={!googleAdsChanged}
+                                                        onClear={() => {
+                                                            setGoogleAdsConversionInput('');
+                                                            setGoogleAdsPurchaseLabelInput('');
+                                                        }}
+                                                        clearDisabled={!googleAdsConversionInput && !googleAdsPurchaseLabelInput &&
+                                                            !currentGoogleAdsConversionId && !currentGoogleAdsPurchaseLabel}
+                                                    />
                                                 </div>
                                             </div>
                                         </section>
@@ -2019,43 +1847,20 @@ export default function SettingsPage() {
                                                             className="glass-surface backdrop-blur-sm rounded-xl transition-all placeholder:text-slate-500"
                                                             placeholder="CXXXXXXXXXXXX"
                                                         />
-                                                        {tiktokPixelStatus === 'success' && (
-                                                            <p className="text-sm text-green-600 flex items-center gap-1">
-                                                                <Check className="h-4 w-4" />
-                                                                TikTok Pixel ID saved.
-                                                            </p>
-                                                        )}
-                                                        {tiktokPixelStatus === 'error' && (
-                                                            <p className="text-sm text-destructive flex items-center gap-1">
-                                                                <AlertCircle className="h-4 w-4" />
-                                                                {tiktokPixelError || 'Unable to save TikTok Pixel ID.'}
-                                                            </p>
-                                                        )}
+                                                        <SaveStatus
+                                                            status={tiktokPixelStatus}
+                                                            saved="TikTok Pixel ID saved."
+                                                            error={tiktokPixelError || 'Unable to save TikTok Pixel ID.'}
+                                                        />
                                                     </div>
-                                                    <div className="flex flex-wrap gap-3">
-                                                        <Button
-                                                            variant="outline"
-                                                            onClick={() => setTiktokPixelInput('')}
-                                                            disabled={isSavingTiktokPixel || (!tiktokPixelInput && !currentTiktokPixelId)}
-                                                            className="rounded-xl"
-                                                        >
-                                                            Clear
-                                                        </Button>
-                                                        <Button
-                                                            onClick={handleSaveTiktokPixel}
-                                                            disabled={isSavingTiktokPixel || !tiktokPixelChanged}
-                                                            className="bg-linear-to-r from-(--brand-cyan) to-(--brand-teal) text-white hover:opacity-90 transition-all shadow-lg hover:shadow-xl px-8 rounded-xl disabled:opacity-50"
-                                                        >
-                                                            {isSavingTiktokPixel ? (
-                                                                <>
-                                                                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                                                                    Saving...
-                                                                </>
-                                                            ) : (
-                                                                'Save TikTok'
-                                                            )}
-                                                        </Button>
-                                                    </div>
+                                                    <MarketingActions
+                                                        saving={isSavingTiktokPixel}
+                                                        saveLabel="Save TikTok"
+                                                        onSave={handleSaveTiktokPixel}
+                                                        saveDisabled={!tiktokPixelChanged}
+                                                        onClear={() => setTiktokPixelInput('')}
+                                                        clearDisabled={!tiktokPixelInput && !currentTiktokPixelId}
+                                                    />
                                                 </div>
 
                                                 <div className={MARKETING_FIELD_CLASS}>
@@ -2081,43 +1886,21 @@ export default function SettingsPage() {
                                                                 Connected (••••{currentTiktokEventsApiTokenLast4})
                                                             </p>
                                                         )}
-                                                        {tiktokEventsApiTokenStatus === 'success' && (
-                                                            <p className="text-sm text-green-600 flex items-center gap-1">
-                                                                <Check className="h-4 w-4" />
-                                                                Events API token saved.
-                                                            </p>
-                                                        )}
-                                                        {tiktokEventsApiTokenStatus === 'error' && (
-                                                            <p className="text-sm text-destructive flex items-center gap-1">
-                                                                <AlertCircle className="h-4 w-4" />
-                                                                {tiktokEventsApiTokenError || 'Unable to save Events API token.'}
-                                                            </p>
-                                                        )}
+                                                        <SaveStatus
+                                                            status={tiktokEventsApiTokenStatus}
+                                                            saved="Events API token saved."
+                                                            error={tiktokEventsApiTokenError || 'Unable to save Events API token.'}
+                                                        />
                                                     </div>
-                                                    <div className="flex flex-wrap gap-3">
-                                                        <Button
-                                                            variant="outline"
-                                                            onClick={() => handleSaveTiktokEventsApiToken(true)}
-                                                            disabled={isSavingTiktokEventsApiToken || !currentTiktokEventsApiTokenLast4}
-                                                            className="rounded-xl"
-                                                        >
-                                                            Clear token
-                                                        </Button>
-                                                        <Button
-                                                            onClick={() => handleSaveTiktokEventsApiToken(false)}
-                                                            disabled={isSavingTiktokEventsApiToken || tiktokEventsApiTokenInput.trim() === ''}
-                                                            className="bg-linear-to-r from-(--brand-cyan) to-(--brand-teal) text-white hover:opacity-90 transition-all shadow-lg hover:shadow-xl px-8 rounded-xl disabled:opacity-50"
-                                                        >
-                                                            {isSavingTiktokEventsApiToken ? (
-                                                                <>
-                                                                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                                                                    Saving...
-                                                                </>
-                                                            ) : (
-                                                                'Save token'
-                                                            )}
-                                                        </Button>
-                                                    </div>
+                                                    <MarketingActions
+                                                        saving={isSavingTiktokEventsApiToken}
+                                                        saveLabel="Save token"
+                                                        onSave={() => handleSaveTiktokEventsApiToken(false)}
+                                                        saveDisabled={tiktokEventsApiTokenInput.trim() === ''}
+                                                        clearLabel="Clear token"
+                                                        onClear={() => handleSaveTiktokEventsApiToken(true)}
+                                                        clearDisabled={!currentTiktokEventsApiTokenLast4}
+                                                    />
                                                 </div>
                                             </div>
                                         </section>
@@ -2135,47 +1918,7 @@ export default function SettingsPage() {
                                                 Connect your Stripe account for payouts
                                             </p>
                                         </div>
-                                        {activeOrganizers.length > 1 && hasActiveOrganizer && (
-                                            <Select value={activeOrganizerId ?? undefined} onValueChange={setActiveOrganizerId}>
-                                                <SelectTrigger className="w-full sm:w-auto border-0 bg-transparent p-0 h-auto shadow-none focus:ring-0 [&>svg]:hidden">
-                                                    <OrgBadge
-                                                        name={currentOrganizer?.name || 'Select'}
-                                                        avatarUrl={currentOrganizer?.avatarUrl}
-                                                        showChevron
-                                                        size="sm"
-                                                        className="hover:shadow-md transition-shadow cursor-pointer"
-                                                    />
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    {activeOrganizers.map((org) => {
-                                                        const color = getOrgColor(org.name);
-                                                        return (
-                                                            <SelectItem key={org.id} value={org.id} className="p-2">
-                                                                <div className="flex items-center gap-2">
-                                                                    {org.avatarUrl ? (
-                                                                        <Image
-                                                                            src={org.avatarUrl}
-                                                                            alt={org.name}
-                                                                            width={24}
-                                                                            height={24}
-                                                                            className="h-6 w-6 rounded-full object-cover"
-                                                                        />
-                                                                    ) : (
-                                                                        <div className={cn(
-                                                                            'h-6 w-6 rounded-full bg-linear-to-br flex items-center justify-center text-white text-xs font-bold',
-                                                                            color.gradient
-                                                                        )}>
-                                                                            {org.name.charAt(0).toUpperCase()}
-                                                                        </div>
-                                                                    )}
-                                                                    <span>{org.name}</span>
-                                                                </div>
-                                                            </SelectItem>
-                                                        );
-                                                    })}
-                                                </SelectContent>
-                                            </Select>
-                                        )}
+                                        {renderOrganizerPicker()}
                                     </div>
 
                                     {hasActiveOrganizer && activeOrganizerId ? (

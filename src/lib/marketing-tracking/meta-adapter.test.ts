@@ -23,21 +23,25 @@ describe('mapMarketingEventToMeta', () => {
         });
     });
 
-    it('maps tickets_added to the current Meta AddToCart payload', () => {
+    it.each([
+        ['tickets_added', 'AddToCart', 25],
+        ['checkout_started', 'InitiateCheckout', 29.2],
+        ['payment_info_submitted', 'AddPaymentInfo', 29.2],
+    ] as const)('maps %s to Meta %s with ticket details', (event, eventName, value) => {
         expect(
-            mapMarketingEventToMeta('tickets_added', {
+            mapMarketingEventToMeta(event, {
                 providerTargets: { metaPixelId: '123456789012345' },
                 publicEventId: 'event_001',
-                value: 25,
+                value,
                 currency: 'GBP',
                 numItems: 1,
                 items: [{ ticketTypeId: 'ticket_001', quantity: 1, unitPrice: 25 }],
             }),
         ).toEqual({
             pixelId: '123456789012345',
-            eventName: 'AddToCart',
+            eventName,
             params: {
-                value: 25,
+                value,
                 currency: 'GBP',
                 num_items: 1,
                 content_ids: ['event_001'],
@@ -83,56 +87,6 @@ describe('mapMarketingEventToMeta', () => {
             pixelId: '123456789012345',
             eventName: 'PageView',
             params: { page_path: '/events/test-event' },
-            options: undefined,
-        });
-    });
-
-    it('maps checkout_started to the current Meta InitiateCheckout payload', () => {
-        expect(
-            mapMarketingEventToMeta('checkout_started', {
-                providerTargets: { metaPixelId: '123456789012345' },
-                publicEventId: 'event_001',
-                value: 29.2,
-                currency: 'GBP',
-                numItems: 1,
-                items: [{ ticketTypeId: 'ticket_001', quantity: 1, unitPrice: 25 }],
-            }),
-        ).toEqual({
-            pixelId: '123456789012345',
-            eventName: 'InitiateCheckout',
-            params: {
-                value: 29.2,
-                currency: 'GBP',
-                num_items: 1,
-                content_ids: ['event_001'],
-                content_type: 'product',
-                contents: [{ id: 'ticket_001', quantity: 1, item_price: 25 }],
-            },
-            options: undefined,
-        });
-    });
-
-    it('maps payment_info_submitted to Meta AddPaymentInfo with the InitiateCheckout params shape', () => {
-        expect(
-            mapMarketingEventToMeta('payment_info_submitted', {
-                providerTargets: { metaPixelId: '123456789012345' },
-                publicEventId: 'event_001',
-                value: 29.2,
-                currency: 'GBP',
-                numItems: 1,
-                items: [{ ticketTypeId: 'ticket_001', quantity: 1, unitPrice: 25 }],
-            }),
-        ).toEqual({
-            pixelId: '123456789012345',
-            eventName: 'AddPaymentInfo',
-            params: {
-                value: 29.2,
-                currency: 'GBP',
-                num_items: 1,
-                content_ids: ['event_001'],
-                content_type: 'product',
-                contents: [{ id: 'ticket_001', quantity: 1, item_price: 25 }],
-            },
             options: undefined,
         });
     });

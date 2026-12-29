@@ -81,36 +81,3 @@ export function useOptimizedAnimation() {
         };
     }, [prefersReducedMotion]);
 }
-
-/**
- * Animation presets for common use cases.
- * Use these for CSS-only animations or static motion props.
- */
-export const animationPresets = {
-    // Duration values (in seconds)
-    duration: {
-        instant: 0,
-        fast: 0.15,
-        normal: 0.2,
-        slow: 0.3,
-    },
-
-    // Easing functions
-    ease: {
-        // Standard ease-out for most transitions
-        out: [0.4, 0, 0.2, 1] as const,
-        // iOS-like spring feel
-        spring: [0.32, 0.72, 0, 1] as const,
-        // Linear for progress bars
-        linear: [0, 0, 1, 1] as const,
-    },
-
-    // CSS class helpers for Tailwind
-    css: {
-        fast: 'transition-all duration-150 ease-out',
-        normal: 'transition-all duration-200 ease-out',
-        slow: 'transition-all duration-300 ease-out',
-    },
-};
-
-export type OptimizedAnimationReturn = ReturnType<typeof useOptimizedAnimation>;

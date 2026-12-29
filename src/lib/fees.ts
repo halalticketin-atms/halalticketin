@@ -1,3 +1,5 @@
+import { formatCurrency as formatAmount } from './format-currency';
+
 /**
  * Fee calculation utilities for Halal Ticketin platform (Frontend)
  * 
@@ -21,10 +23,6 @@ export const MIN_CREDITS = 100;
 export const MAX_CREDITS = 20000;
 export const MAX_PRICE_GBP = 0.47; // £0.47 per credit at 100 credits (equivalent to ~€0.55)
 export const MIN_PRICE_GBP = 0.23; // £0.23 per credit at 20,000 credits (equivalent to ~€0.27)
-
-// Legacy EUR constants (kept for reference)
-export const MAX_PRICE_EUR = 0.55; // €0.55 per credit at 100 credits
-export const MIN_PRICE_EUR = 0.27; // €0.27 per credit at 20,000 credits
 
 /**
  * Supported currencies with display info
@@ -141,18 +139,6 @@ export function convertFromGBP(
 ): number {
     const rate = getExchangeRate(targetCurrency, rates);
     return amountGBP * rate;
-}
-
-/**
- * Convert amount to GBP from source currency
- */
-export function convertToGBP(
-    amount: number,
-    sourceCurrency: string,
-    rates: Record<string, number> = FALLBACK_EXCHANGE_RATES
-): number {
-    const rate = getExchangeRate(sourceCurrency, rates);
-    return amount / rate;
 }
 
 /**
@@ -282,32 +268,10 @@ export function getCurrencySymbol(currency: string): string {
 }
 
 /**
- * Get currency name
- */
-export function getCurrencyName(currency: string): string {
-    const upper = currency.toUpperCase() as SupportedCurrency;
-    return SUPPORTED_CURRENCIES[upper]?.name ?? currency;
-}
-
-/**
- * Format a fee amount for display
- */
-export function formatFee(amount: number, currency: string): string {
-    return `${getCurrencySymbol(currency)}${amount.toFixed(2)}`;
-}
-
-/**
  * Format amount with proper currency formatting
  */
 export function formatCurrency(amount: number, currency: string): string {
-    try {
-        return new Intl.NumberFormat('en-GB', {
-            style: 'currency',
-            currency: currency.toUpperCase(),
-        }).format(amount);
-    } catch {
-        return `${getCurrencySymbol(currency)}${amount.toFixed(2)}`;
-    }
+    return formatAmount(amount, currency.toUpperCase(), getCurrencySymbol(currency));
 }
 
 /**

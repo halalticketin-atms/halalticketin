@@ -1,6 +1,9 @@
 'use client';
 
-import { useState, useRef, type ChangeEvent } from 'react';
+import { useState } from 'react';
+import { AVATAR_ACCEPT } from '@/lib/avatar';
+import { useOrganizerAvatar } from './use-organizer-avatar';
+import { AuthErrorMessage, slideVariants, StripeSetup } from './OrganizerOnboarding';
 import Image from 'next/image';
 import { motion, AnimatePresence } from 'motion/react';
 import {
@@ -49,9 +52,6 @@ import {
     normalizeOrganizerContactEmail,
 } from '@/lib/organizer-contact-email';
 
-const ALLOWED_AVATAR_MIME_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'] as const;
-const AVATAR_ACCEPT = ALLOWED_AVATAR_MIME_TYPES.join(',');
-const SUPPORT_URL = '/contact';
 
 const STEPS = [
     { id: 'intro', title: 'Upgrade', description: 'Why upgrade', icon: Sparkles },
@@ -66,12 +66,6 @@ interface CreateOrganizerDialogProps {
     onOpenChange: (open: boolean) => void;
     onSuccess?: (organizerId: string) => void;
 }
-
-const slideVariants = {
-    enter: (direction: number) => ({ x: direction > 0 ? 40 : -40, opacity: 0 }),
-    center: { x: 0, opacity: 1 },
-    exit: (direction: number) => ({ x: direction < 0 ? 40 : -40, opacity: 0 }),
-};
 
 const staggerContainer = {
     hidden: { opacity: 0 },
@@ -100,23 +94,6 @@ export function CreateOrganizerDialog({
         setError({ message, showSupportLink: options?.showSupportLink ?? false });
     };
 
-    const renderErrorMessage = (errorMessage: AuthUiError) => (
-        <>
-            {errorMessage.message}
-            {errorMessage.showSupportLink ? (
-                <>
-                    {' '}
-                    <a
-                        href={SUPPORT_URL}
-                        className="text-(--brand-teal) hover:text-(--brand-cyan) font-medium underline underline-offset-2 transition-colors"
-                    >
-                        Contact support
-                    </a>.
-                </>
-            ) : null}
-        </>
-    );
-
     // Form fields
     const [name, setName] = useState('');
     const [organizerType, setOrganizerType] = useState<'individual' | 'organization' | 'charity'>('individual');
@@ -127,47 +104,10 @@ export function CreateOrganizerDialog({
     const [currency, setCurrency] = useState('GBP');
     const [timezone, setTimezone] = useState('Europe/London');
 
-    // Avatar
-    const [avatarFile, setAvatarFile] = useState<File | null>(null);
-    const [avatarPreview, setAvatarPreview] = useState<string>('');
-    const avatarInputRef = useRef<HTMLInputElement>(null);
+    const { avatarFile, avatarPreview, avatarInputRef, selectAvatar, removeAvatar } = useOrganizerAvatar(setError);
 
     const currentStepIndex = STEPS.findIndex(s => s.id === step);
     const progressPercentage = ((currentStepIndex + 1) / STEPS.length) * 100;
-
-    const handleAvatarSelect = (e: ChangeEvent<HTMLInputElement>) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
-
-        if (!ALLOWED_AVATAR_MIME_TYPES.includes(file.type as (typeof ALLOWED_AVATAR_MIME_TYPES)[number])) {
-            setErrorMessage('Please upload a JPG, PNG, GIF, or WebP image');
-            return;
-        }
-
-        if (file.size > 5 * 1024 * 1024) {
-            setErrorMessage('Image must be 5MB or less');
-            return;
-        }
-
-        setAvatarFile(file);
-        setError(null);
-
-        const reader = new FileReader();
-        reader.onloadend = () => {
-            if (typeof reader.result === 'string') {
-                setAvatarPreview(reader.result);
-            }
-        };
-        reader.readAsDataURL(file);
-    };
-
-    const removeAvatar = () => {
-        setAvatarFile(null);
-        setAvatarPreview('');
-        if (avatarInputRef.current) {
-            avatarInputRef.current.value = '';
-        }
-    };
 
     const handleContinueToProfile = () => {
         setDirection(1);
@@ -276,6 +216,7 @@ export function CreateOrganizerDialog({
                 setStep('intro');
                 setName('');
                 setOrganizerType('individual');
+                setCharityNumber('');
                 setOrganizerContactEmail('');
                 setCountry('');
                 setCity('');
@@ -283,8 +224,7 @@ export function CreateOrganizerDialog({
                 setTimezone('Europe/London');
                 setError(null);
                 setOrganizerId(null);
-                setAvatarFile(null);
-                setAvatarPreview('');
+                removeAvatar();
             }
         }
     };
@@ -502,7 +442,7 @@ export function CreateOrganizerDialog({
                                                         ref={avatarInputRef}
                                                         type="file"
                                                         accept={AVATAR_ACCEPT}
-                                                        onChange={handleAvatarSelect}
+                                                        onChange={selectAvatar}
                                                         className="hidden"
                                                         id="avatar-upload"
                                                     />
@@ -703,7 +643,7 @@ export function CreateOrganizerDialog({
                                                     variants={staggerItem}
                                                     className="text-sm text-rose-600 bg-rose-50 dark:bg-rose-950/30 p-4 rounded-xl border border-rose-200 dark:border-rose-800 mt-4"
                                                 >
-                                                    {renderErrorMessage(error)}
+                                                    <AuthErrorMessage error={error} />
                                                 </motion.p>
                                             )}
 
@@ -746,77 +686,12 @@ export function CreateOrganizerDialog({
                                         transition={{ type: 'spring', stiffness: 300, damping: 30 }}
                                         className="space-y-8"
                                     >
-                                        <div className="text-center">
-                                            <h2 className="text-2xl lg:text-3xl font-display font-bold text-slate-800 dark:text-white">
-                                                Set up payments
-                                            </h2>
-                                            <p className="text-slate-600 dark:text-slate-400 mt-1">
-                                                Connect Stripe to receive payouts for ticket sales
-                                            </p>
-                                        </div>
-
-                                        <motion.div
-                                            initial={{ scale: 0.9, opacity: 0 }}
-                                            animate={{ scale: 1, opacity: 1 }}
-                                            transition={{ delay: 0.2 }}
-                                            className="bg-gradient-to-br from-violet-50 via-indigo-50 to-purple-50 dark:from-violet-950/30 dark:via-indigo-950/30 dark:to-purple-950/30 rounded-3xl p-10 text-center relative overflow-hidden"
-                                        >
-                                            <div className="absolute inset-0 bg-[radial-gradient(circle_at_30%_20%,rgba(139,92,246,0.15),transparent_50%)]" />
-                                            <div className="absolute inset-0 bg-[radial-gradient(circle_at_70%_80%,rgba(99,102,241,0.15),transparent_50%)]" />
-                                            <div className="relative">
-                                                <motion.div
-                                                    animate={{ y: [0, -5, 0] }}
-                                                    transition={{ duration: 2, repeat: Infinity, ease: 'easeInOut' }}
-                                                    className="w-20 h-20 mx-auto mb-6 bg-gradient-to-br from-violet-500 to-indigo-600 rounded-3xl flex items-center justify-center shadow-2xl shadow-violet-500/30"
-                                                >
-                                                    <CreditCard className="h-10 w-10 text-white" />
-                                                </motion.div>
-                                                <h3 className="font-bold text-xl text-slate-800 dark:text-white mb-2">Stripe Connect</h3>
-                                                <p className="text-slate-600 dark:text-slate-400">
-                                                    Secure payment processing for your events
-                                                </p>
-                                            </div>
-                                        </motion.div>
-
-                                        {error && (
-                                            <motion.p
-                                                initial={{ opacity: 0, y: -10 }}
-                                                animate={{ opacity: 1, y: 0 }}
-                                                className="text-sm text-rose-600 bg-rose-50 dark:bg-rose-950/30 p-4 rounded-xl border border-rose-200 dark:border-rose-800"
-                                            >
-                                                {renderErrorMessage(error)}
-                                            </motion.p>
-                                        )}
-
-                                        <div className="space-y-3">
-                                            <Button
-                                                onClick={handleStripeConnect}
-                                                disabled={isLoading}
-                                                className="w-full h-14 text-lg font-semibold bg-gradient-to-r from-violet-500 to-indigo-600 hover:from-violet-600 hover:to-indigo-700 shadow-xl shadow-violet-500/20"
-                                            >
-                                                {isLoading ? (
-                                                    <Loader2 className="h-5 w-5 animate-spin" />
-                                                ) : (
-                                                    <>
-                                                        <CreditCard className="mr-2 h-5 w-5" />
-                                                        Connect Stripe Account
-                                                    </>
-                                                )}
-                                            </Button>
-
-                                            <Button
-                                                variant="ghost"
-                                                onClick={handleComplete}
-                                                disabled={isLoading}
-                                                className="w-full"
-                                            >
-                                                Skip for now
-                                            </Button>
-                                        </div>
-
-                                        <p className="text-xs text-center text-slate-500">
-                                            You can set up payments later in your dashboard settings
-                                        </p>
+                                        <StripeSetup
+                                            error={error}
+                                            isLoading={isLoading}
+                                            handleStripeConnect={handleStripeConnect}
+                                            handleComplete={handleComplete}
+                                        />
                                     </motion.div>
                                 )}
                             </AnimatePresence>

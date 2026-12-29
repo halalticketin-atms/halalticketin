@@ -1,5 +1,6 @@
 'use client';
 
+import { buildRevenueSplitLabel, formatCurrency } from '@/lib/format-currency';
 import { motion } from 'motion/react';
 import { Calendar, MapPin } from 'lucide-react';
 import Image from 'next/image';
@@ -63,7 +64,7 @@ interface TicketTypeBreakdown {
   isArchived?: boolean;
 }
 
-interface EventPerformanceData {
+export interface EventPerformanceData {
   id: string;
   slug?: string | null;
   title: string;
@@ -91,42 +92,20 @@ interface EventPerformanceCardsProps {
   organizerId: string | null;
 }
 
-const formatCurrency = (amount: number, currency: string) => {
-  try {
-    return new Intl.NumberFormat('en-GB', { style: 'currency', currency }).format(amount);
-  } catch {
-    return `£${amount.toFixed(2)}`;
-  }
-};
+const performanceDate = new Intl.DateTimeFormat('en-GB', {
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  timeZone: 'UTC',
+  timeZoneName: 'short',
+});
 
 const formatDate = (dateString: string | null) => {
   if (!dateString) return 'Date TBD';
-  try {
-    const date = new Date(dateString);
-    return date.toLocaleString('en-GB', {
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-      timeZone: 'UTC',
-      timeZoneName: 'short',
-    });
-  } catch {
-    return 'Date TBD';
-  }
-};
-
-const buildRevenueSplitLabel = (
-  ticketRevenue: number,
-  donationRevenue: number,
-  currency: string
-) => {
-  if (donationRevenue > 0) {
-    return `Tickets ${formatCurrency(ticketRevenue, currency)} • Donations ${formatCurrency(donationRevenue, currency)}`;
-  }
-  // Without donations the split would just repeat the headline figure.
-  return null;
+  const date = new Date(dateString);
+  return Number.isNaN(date.getTime()) ? 'Invalid Date' : performanceDate.format(date);
 };
 
 const statusColors = {

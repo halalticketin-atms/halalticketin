@@ -27,7 +27,6 @@ interface CheckInHeaderProps {
     onModeChange?: (mode: 'scan' | 'search') => void;
     showModeToggle?: boolean;
     error?: string | null;
-    subtitle?: string;
     isEventLoading?: boolean;
 }
 

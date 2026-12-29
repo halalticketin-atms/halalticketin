@@ -1,4 +1,4 @@
-import { ceilCurrencyAmount, convertFromGBP } from '@/lib/fees';
+import { ceilCurrencyAmount } from '@/lib/fees';
 
 export const LIMITS_GBP = {
     ticketPrice: 9_999,
@@ -15,9 +15,3 @@ export const MAX_PROMO_CODES_PER_EVENT = 100;
 
 export const roundCurrencyLimit = (amount: number, currency?: string) =>
     ceilCurrencyAmount(amount, currency);
-
-export const getCurrencyLimit = (
-    amountGBP: number,
-    currency: string,
-    rates: Record<string, number>,
-) => roundCurrencyLimit(convertFromGBP(amountGBP, currency, rates), currency);

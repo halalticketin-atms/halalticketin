@@ -1,22 +1,70 @@
 import { test, expect, type Page } from '@playwright/test';
 
-// =============================================================================
-// REAL EVENT CONFIGURATION
-// =============================================================================
-// These are actual events from your database. Update these if events change.
 const REAL_EVENTS = {
-    // Free event: "FREE TEST" - has free tickets
     freeEvent: 'hearts-unlocked',
-    // Paid event: "Copy of TDS" - has paid tickets
     paidEvent: 'copy-of-tds',
-    // Test event: "Testing 123"
     testEvent: 'testing-123',
-    // Another test: "TEST TEST 123"
-    anotherEvent: 'test-test-123',
 };
 
 const viewports = {
     mobile: { width: 390, height: 844 },
+};
+
+const checkoutEvent = {
+    title: 'Checkout Prefill Test Event',
+    description: 'Stable mocked event for checkout attendee prefill tests.',
+    bannerImageUrl: null,
+    startDatetime: '2030-03-15T19:30:00.000Z',
+    endDatetime: '2030-03-15T22:00:00.000Z',
+    timezone: 'Europe/London',
+    isMultiDay: false,
+    locationType: 'in_person',
+    venue: 'Mock Community Hall',
+    address: '123 Test Street',
+    city: 'London',
+    country: 'UK',
+    onlineUrl: null,
+    latitude: null,
+    longitude: null,
+    currency: 'GBP',
+    organizerName: 'Test Organizer',
+    organizerAvatarUrl: null,
+    category: null,
+    absorbFee: false,
+    feeTier: 'payg',
+    customBookingFee: null,
+    metaPixelId: null,
+};
+
+const checkoutTicket = {
+    name: 'General Admission',
+    description: null,
+    price: '5.00',
+    currency: 'GBP',
+    maxQuantity: 100,
+    minPerOrder: 1,
+    maxPerOrder: 10,
+    type: 'paid',
+    visibility: 'public',
+    salesStart: null,
+    salesEnd: null,
+    earlyBirdPrice: null,
+    earlyBirdEndDate: null,
+};
+
+const checkoutQuote = {
+    success: true,
+    currency: 'GBP',
+    subtotal: 5.0,
+    discount: 0,
+    organizerFee: 0,
+    platformFee: 0.63,
+    processingFee: 0.34,
+    total: 5.97,
+    useCreditsApplied: false,
+    creditsApplied: 0,
+    paidTicketCount: 1,
+    promoCodeApplied: false,
 };
 
 const routeCheckoutEvent = async ({
@@ -49,87 +97,34 @@ const routeCheckoutEvent = async ({
     quoteResponse?: Record<string, unknown>;
 }) => {
     await page.route(`**/api/v1/public/events/${slug}**`, async (route) => {
-        await route.fulfill({
-            status: 200,
-            contentType: 'application/json',
-            body: JSON.stringify({
-                event: {
-                    id: eventId,
-                    organizerId: 'org_checkout_prefill_001',
-                    slug,
-                    title: 'Checkout Prefill Test Event',
-                    description: 'Stable mocked event for checkout attendee prefill tests.',
-                    bannerImageUrl: null,
-                    startDatetime: '2030-03-15T19:30:00.000Z',
-                    endDatetime: '2030-03-15T22:00:00.000Z',
-                    timezone: 'Europe/London',
-                    isMultiDay: false,
-                    locationType: 'in_person',
-                    venue: 'Mock Community Hall',
-                    address: '123 Test Street',
-                    city: 'London',
-                    country: 'UK',
-                    onlineUrl: null,
-                    latitude: null,
-                    longitude: null,
-                    currency: 'GBP',
-                    organizerName: 'Test Organizer',
-                    organizerAvatarUrl: null,
-                    category: null,
+        await route.fulfill({ json: {
+            event: {
+                id: eventId,
+                organizerId: 'org_checkout_prefill_001',
+                slug,
+                ...checkoutEvent,
+                attendeeInfoMode,
+                minimumAttendeeAge,
+                customQuestions,
+                status: 'published',
+                ...eventOverrides,
+            },
+            tickets: tickets ?? [
+                {
+                    id: 'ticket_checkout_prefill_001',
+                    ...checkoutTicket,
+                    customFee: null,
                     absorbFee: false,
-                    feeTier: 'payg',
-                    customBookingFee: null,
-                    metaPixelId: null,
-                    attendeeInfoMode,
-                    minimumAttendeeAge,
-                    customQuestions,
-                    status: 'published',
-                    ...eventOverrides,
                 },
-                tickets: tickets ?? [
-                    {
-                        id: 'ticket_checkout_prefill_001',
-                        name: 'General Admission',
-                        description: null,
-                        price: '5.00',
-                        currency: 'GBP',
-                        maxQuantity: 100,
-                        minPerOrder: 1,
-                        maxPerOrder: 10,
-                        type: 'paid',
-                        visibility: 'public',
-                        salesStart: null,
-                        salesEnd: null,
-                        customFee: null,
-                        absorbFee: false,
-                        earlyBirdPrice: null,
-                        earlyBirdEndDate: null,
-                    },
-                ],
-            }),
-        });
+            ],
+        } });
     });
 
     await page.route(`**/api/v1/events/${eventId}/checkout/quote`, async (route) => {
-        await route.fulfill({
-            status: quoteStatus,
-            contentType: 'application/json',
-            body: JSON.stringify(quoteResponse ?? {
-                success: true,
-                currency: 'GBP',
-                subtotal: 5.0,
-                discount: 0,
-                organizerFee: 0,
-                platformFee: 0.63,
-                processingFee: 0.34,
-                total: 5.97,
-                useCreditsApplied: false,
-                creditsApplied: 0,
-                paidTicketCount: 1,
-                promoCodeApplied: false,
-                lineAllocations: [],
-            }),
-        });
+        await route.fulfill({ status: quoteStatus, json: quoteResponse ?? {
+            ...checkoutQuote,
+            lineAllocations: [],
+        } });
     });
 };
 
@@ -193,6 +188,51 @@ test.describe('Checkout Journey - Ticket Selection', () => {
         await expect(ticketCard.getByText('0', { exact: true })).toBeVisible();
         await expect(ticketCard.getByRole('button').last()).toBeDisabled();
         await expect(page.getByRole('button', { name: 'Select Tickets', exact: true })).toBeDisabled();
+    });
+
+    test('a price quote refreshes once when it expires', async ({ page }) => {
+        await page.clock.install();
+        await page.route('**/api/v1/**', route => route.abort());
+        await routeCheckoutEvent({
+            page, eventId: 'event-quote-expiry', slug: 'quote-expiry',
+            attendeeInfoMode: 'buyer_choice', customQuestions: [],
+        });
+        let quotes = 0;
+        page.on('request', request => {
+            if (request.url().endsWith('/checkout/quote')) quotes++;
+        });
+        await page.goto('/events/quote-expiry');
+        await page.locator('button:has(svg.lucide-plus)').first().click();
+        const total = page.getByText('£5.97', { exact: true });
+        await expect(total).toBeVisible();
+        await page.clock.fastForward(110_000);
+        expect(quotes).toBe(1);
+        await page.clock.fastForward(11_000);
+        await expect.poll(() => quotes).toBe(2);
+        await expect(total).toBeVisible();
+    });
+
+    test('temporary price failures retry once, then let the buyer retry the same basket', async ({ page }) => {
+        await page.route('**/api/v1/**', route => route.abort());
+        await routeCheckoutEvent({
+            page, eventId: 'event-quote-recovery', slug: 'quote-recovery',
+            attendeeInfoMode: 'buyer_choice', customQuestions: [],
+        });
+        let requests = 0;
+        await page.route('**/checkout/quote', route => {
+            requests++;
+            if (requests === 1) return route.abort();
+            if (requests === 2) return route.fulfill({ status: 503, json: {} });
+            return route.fulfill({ json: checkoutQuote });
+        });
+        await page.goto('/events/quote-recovery');
+        await page.locator('button:has(svg.lucide-plus)').first().click();
+        const retry = page.getByRole('button', { name: 'Retry totals' });
+        await expect(retry).toBeVisible();
+        expect(requests).toBe(2);
+        await retry.click();
+        await expect(page.getByText('£5.97', { exact: true })).toBeVisible();
+        expect(requests).toBe(3);
     });
 
     test('stale inventory quote resets the selected quantity', async ({ page }) => {
@@ -377,6 +417,37 @@ test.describe('Checkout Journey - Attendee Form', () => {
         await expect(page.locator('#ticketAttendeeName-0')).toHaveValue('Guest Name');
     });
 
+    test('restores guest names and answers by ticket type after returning from payment', async ({ page }) => {
+        const eventId = '24242424-2424-4242-8242-242424242424';
+        await routeCheckoutEvent({
+            page, eventId, slug: REAL_EVENTS.paidEvent, attendeeInfoMode: 'per_ticket',
+            customQuestions: [{ id: 'diet', label: 'Dietary notes', type: 'text', required: true }],
+            tickets: [
+                { ...checkoutTicket, id: 'general' },
+                { ...checkoutTicket, id: 'vip', name: 'VIP' },
+            ],
+        });
+        await page.addInitScript(id => {
+            sessionStorage.setItem(`checkout_draft_${id}`, JSON.stringify({
+                savedAt: Date.now(), ticketQuantities: { vip: 1, general: 1 },
+                attendeeName: 'Buyer Name', attendeeEmail: 'buyer@example.test', attendeeGender: 'male', attendeeAge: '29',
+                ticketAttendees: ['vip', 'general'].map(ticketTypeId => ({
+                    ticketTypeId, name: ticketTypeId + ' guest', gender: 'female', age: '31',
+                    customAnswers: { diet: ticketTypeId + ' meal' },
+                })),
+            }));
+        }, eventId);
+        await page.goto(`/events/${REAL_EVENTS.paidEvent}`);
+        await page.getByRole('button', { name: /proceed to checkout/i }).first().click();
+        const next = page.getByRole('button', { name: 'Continue', exact: true });
+        await next.click();
+        for (const [index, type] of ['general', 'vip'].entries()) {
+            await expect(page.locator(`#ticketAttendeeName-${index}`)).toHaveValue(type + ' guest');
+            await expect(page.getByRole('dialog').getByText(/Dietary notes/).locator('..').locator('input')).toHaveValue(type + ' meal');
+            await next.click();
+        }
+    });
+
     test('date custom questions use native date inputs and accept raw YYYY-MM-DD values', async ({ page }) => {
         await routeCheckoutEvent({
             page,
@@ -519,86 +590,25 @@ test.describe('Checkout Journey - Responsive Design', () => {
     test('checkout modal stays above the event map, keeps top padding, and closes in one tap on mobile', async ({ page }) => {
         const mockEventId = '11111111-1111-4111-8111-111111111111';
 
-        await page.route(`**/api/v1/public/events/${REAL_EVENTS.paidEvent}`, (route) => {
-            route.fulfill({
-                status: 200,
-                contentType: 'application/json',
-                body: JSON.stringify({
-                    event: {
-                        id: mockEventId,
-                        organizerId: 'org_mobile_modal_001',
-                        slug: REAL_EVENTS.paidEvent,
-                        title: 'Mobile Checkout Test Event',
-                        description: 'Mocked event for mobile checkout modal layout verification.',
-                        bannerImageUrl: null,
-                        startDatetime: '2030-03-15T19:30:00.000Z',
-                        endDatetime: '2030-03-15T22:00:00.000Z',
-                        timezone: 'Europe/London',
-                        isMultiDay: false,
-                        locationType: 'in_person',
-                        venue: 'Mock Community Hall',
-                        address: '123 Test Street',
-                        city: 'London',
-                        country: 'UK',
-                        onlineUrl: null,
-                        latitude: 53.3081,
-                        longitude: -6.22657,
-                        currency: 'GBP',
-                        organizerName: 'Test Organizer',
-                        organizerAvatarUrl: null,
-                        category: null,
-                        absorbFee: false,
-                        feeTier: 'payg',
-                        customBookingFee: null,
-                        metaPixelId: null,
-                        attendeeInfoMode: 'buyer_choice',
-                        customQuestions: [],
-                        status: 'published',
-                    },
-                    tickets: [
-                        {
-                            id: 'ticket_mobile_modal_001',
-                            name: 'General Admission',
-                            description: null,
-                            price: '5.00',
-                            currency: 'GBP',
-                            maxQuantity: 100,
-                            minPerOrder: 1,
-                            maxPerOrder: 10,
-                            type: 'paid',
-                            visibility: 'public',
-                            salesStart: null,
-                            salesEnd: null,
-                            customFee: null,
-                            absorbFee: false,
-                            earlyBirdPrice: null,
-                            earlyBirdEndDate: null,
-                        },
-                    ],
-                }),
-            });
-        });
-
-        await page.route(`**/api/v1/events/${mockEventId}/checkout/quote`, (route) => {
-            route.fulfill({
-                status: 200,
-                contentType: 'application/json',
-                body: JSON.stringify({
-                    success: true,
-                    currency: 'GBP',
-                    subtotal: 5.0,
-                    discount: 0,
-                    organizerFee: 0,
-                    platformFee: 0.63,
-                    processingFee: 0.34,
-                    total: 5.97,
-                    useCreditsApplied: false,
-                    creditsApplied: 0,
-                    paidTicketCount: 1,
-                    promoCodeApplied: false,
-                }),
-            });
-        });
+        await page.route(`**/api/v1/public/events/${REAL_EVENTS.paidEvent}`, route => route.fulfill({
+            json: {
+                event: {
+                    ...checkoutEvent,
+                    id: mockEventId,
+                    organizerId: 'org_mobile_modal_001',
+                    slug: REAL_EVENTS.paidEvent,
+                    title: 'Mobile Checkout Test Event',
+                    description: 'Mocked event for mobile checkout modal layout verification.',
+                    latitude: 53.3081,
+                    longitude: -6.22657,
+                    attendeeInfoMode: 'buyer_choice',
+                    customQuestions: [],
+                    status: 'published',
+                },
+                tickets: [{ ...checkoutTicket, id: 'ticket_mobile_modal_001', customFee: null, absorbFee: false }],
+            },
+        }));
+        await page.route(`**/api/v1/events/${mockEventId}/checkout/quote`, route => route.fulfill({ json: checkoutQuote }));
 
         await page.setViewportSize(viewports.mobile);
         await page.goto(`/events/${REAL_EVENTS.paidEvent}`);
@@ -705,40 +715,36 @@ test.describe('Checkout Journey - Error Handling', () => {
 test.describe('Checkout Journey - Event Information', () => {
     test.beforeEach(async ({ page }) => {
         await page.route(`**/api/v1/public/events/${REAL_EVENTS.paidEvent}**`, route => {
-            route.fulfill({
-                status: 200,
-                contentType: 'application/json',
-                body: JSON.stringify({
-                    event: {
-                        id: 'event_info_paid_001',
-                        organizerId: 'org_info_001',
-                        title: 'Contract Test Event',
-                        slug: REAL_EVENTS.paidEvent,
-                        description: 'Stable mocked event for checkout event info tests.',
-                        startDatetime: '2030-03-15T19:30:00.000Z',
-                        endDatetime: '2030-03-15T22:00:00.000Z',
-                        timezone: 'Europe/London',
-                        locationType: 'in_person',
-                        venue: 'Mock Community Hall',
-                        address: '123 Test Street',
-                        city: 'London',
-                        country: 'UK',
+            route.fulfill({ json: {
+                event: {
+                    id: 'event_info_paid_001',
+                    organizerId: 'org_info_001',
+                    title: 'Contract Test Event',
+                    slug: REAL_EVENTS.paidEvent,
+                    description: 'Stable mocked event for checkout event info tests.',
+                    startDatetime: '2030-03-15T19:30:00.000Z',
+                    endDatetime: '2030-03-15T22:00:00.000Z',
+                    timezone: 'Europe/London',
+                    locationType: 'in_person',
+                    venue: 'Mock Community Hall',
+                    address: '123 Test Street',
+                    city: 'London',
+                    country: 'UK',
+                    currency: 'GBP',
+                    organizerName: 'Test Organizer Name',
+                    absorbFee: false,
+                },
+                tickets: [
+                    {
+                        id: 'ticket_info_001',
+                        name: 'General Admission',
+                        price: '25.00',
                         currency: 'GBP',
-                        organizerName: 'Test Organizer Name',
-                        absorbFee: false,
+                        type: 'paid',
+                        maxQuantity: 100,
                     },
-                    tickets: [
-                        {
-                            id: 'ticket_info_001',
-                            name: 'General Admission',
-                            price: '25.00',
-                            currency: 'GBP',
-                            type: 'paid',
-                            maxQuantity: 100,
-                        },
-                    ],
-                }),
-            });
+                ],
+            } });
         });
     });
 
@@ -787,70 +793,43 @@ test.describe('Checkout Journey - Promo recovery', () => {
             const url = route.request().url();
 
             if (url.includes(`/public/events/${slug}`)) {
-                await route.fulfill({
-                    contentType: 'application/json',
-                    body: JSON.stringify({
-                        event: {
-                            id: eventId,
-                            organizerId: 'org_promo_recovery_001',
-                            slug,
-                            title: 'Promo Recovery Event',
-                            description: null,
-                            bannerImageUrl: null,
-                            startDatetime: '2030-03-15T19:30:00.000Z',
-                            endDatetime: null,
-                            timezone: 'Europe/Dublin',
-                            isMultiDay: false,
-                            locationType: 'online',
-                            venue: null,
-                            address: null,
-                            city: null,
-                            country: null,
-                            onlineUrl: null,
-                            latitude: null,
-                            longitude: null,
-                            currency: 'GBP',
-                            organizerName: 'Promo Recovery Organiser',
-                            organizerAvatarUrl: null,
-                            category: null,
-                            absorbFee: false,
-                            feeTier: 'payg',
-                            customBookingFee: null,
-                            metaPixelId: null,
-                            attendeeInfoMode: 'buyer_choice',
-                            customQuestions: null,
-                            status: 'published',
-                        },
-                        tickets: [{
-                            id: 'ticket_promo_recovery_001',
-                            name: 'General Admission',
-                            description: null,
-                            price: '10.00',
-                            currency: 'GBP',
-                            maxQuantity: 4,
-                            minPerOrder: 1,
-                            maxPerOrder: 4,
-                            type: 'paid',
-                            visibility: 'public',
-                            salesStart: null,
-                            salesEnd: null,
-                            earlyBirdPrice: null,
-                            earlyBirdEndDate: null,
-                        }],
-                    }),
-                });
+                await route.fulfill({ json: {
+                    event: {
+                        id: eventId,
+                        ...checkoutEvent,
+                        organizerId: 'org_promo_recovery_001',
+                        slug,
+                        title: 'Promo Recovery Event',
+                        description: null,
+                        endDatetime: null,
+                        timezone: 'Europe/Dublin',
+                        locationType: 'online',
+                        venue: null,
+                        address: null,
+                        city: null,
+                        country: null,
+                        organizerName: 'Promo Recovery Organiser',
+                        attendeeInfoMode: 'buyer_choice',
+                        customQuestions: null,
+                        status: 'published',
+                    },
+                    tickets: [{
+                        ...checkoutTicket,
+                        id: 'ticket_promo_recovery_001',
+                        price: '10.00',
+                        maxQuantity: 4,
+                        maxPerOrder: 4,
+                    }],
+                } });
                 return;
             }
 
             if (url.includes('/exchange-rates')) {
-                await route.fulfill({
-                    contentType: 'application/json',
-                    body: JSON.stringify({
-                        base: 'GBP',
-                        rates: { GBP: 1 },
-                        currencies: { GBP: { symbol: '£', name: 'British Pound' } },
-                    }),
-                });
+                await route.fulfill({ json: {
+                    base: 'GBP',
+                    rates: { GBP: 1 },
+                    currencies: { GBP: { symbol: '£', name: 'British Pound' } },
+                } });
                 return;
             }
 
@@ -866,17 +845,14 @@ test.describe('Checkout Journey - Promo recovery', () => {
                     signalRecoveryValidationStarted?.();
                     await recoveryValidationReleased;
                 }
-                await route.fulfill({
-                    contentType: 'application/json',
-                    body: JSON.stringify({
-                        valid: validationIsValid && body.promoCode === 'SAVE10',
-                        code: 'SAVE10',
-                        discountType: 'percentage',
-                        discountValue: '10',
-                        discountAmount: '1.00',
-                        revealsHiddenTickets: validationRevealsHiddenTickets,
-                    }),
-                });
+                await route.fulfill({ json: {
+                    valid: validationIsValid && body.promoCode === 'SAVE10',
+                    code: 'SAVE10',
+                    discountType: 'percentage',
+                    discountValue: '10',
+                    discountAmount: '1.00',
+                    revealsHiddenTickets: validationRevealsHiddenTickets,
+                } });
                 return;
             }
 
@@ -884,44 +860,33 @@ test.describe('Checkout Journey - Promo recovery', () => {
                 const body = route.request().postDataJSON() as { promoCode?: string };
                 quoteBodies.push(body);
                 if (!quoteHonoursPromo && body.promoCode === 'SAVE10') {
-                    await route.fulfill({
-                        status: 400,
-                        contentType: 'application/json',
-                        body: JSON.stringify({ message: 'Promo code is no longer valid for this selection.' }),
-                    });
+                    await route.fulfill({ status: 400, json: { message: 'Promo code is no longer valid for this selection.' } });
                     return;
                 }
                 const promoApplied = quoteHonoursPromo && body.promoCode === 'SAVE10';
-                await route.fulfill({
-                    contentType: 'application/json',
-                    body: JSON.stringify({
-                        success: true,
-                        isFreeOrder: false,
-                        currency: 'GBP',
-                        subtotal: 10,
-                        discount: promoApplied ? 1 : 0,
-                        organizerFee: 0,
-                        platformFee: 0,
-                        processingFee: 0,
-                        processingFeeVat: 0,
-                        total: promoApplied ? 9 : 10,
-                        useCreditsApplied: false,
-                        creditsApplied: 0,
-                        paidTicketCount: 1,
-                        promoCodeApplied: promoApplied,
-                        lineAllocations: [],
-                    }),
-                });
+                await route.fulfill({ json: {
+                    success: true,
+                    isFreeOrder: false,
+                    currency: 'GBP',
+                    subtotal: 10,
+                    discount: promoApplied ? 1 : 0,
+                    organizerFee: 0,
+                    platformFee: 0,
+                    processingFee: 0,
+                    processingFeeVat: 0,
+                    total: promoApplied ? 9 : 10,
+                    useCreditsApplied: false,
+                    creditsApplied: 0,
+                    paidTicketCount: 1,
+                    promoCodeApplied: promoApplied,
+                    lineAllocations: [],
+                } });
                 return;
             }
 
             if (url.includes('/checkout/session')) {
                 sessionBodies.push(route.request().postDataJSON() as { promoCode?: string });
-                await route.fulfill({
-                    status: 400,
-                    contentType: 'application/json',
-                    body: JSON.stringify({ message: 'Mock checkout halted' }),
-                });
+                await route.fulfill({ status: 400, json: { message: 'Mock checkout halted' } });
                 return;
             }
 
@@ -963,6 +928,8 @@ test.describe('Checkout Journey - Promo recovery', () => {
         await ticketCard.getByRole('button').last().click();
         await expect.poll(() => quoteBodies.at(-1)?.promoCode).toBe('SAVE10');
         await expect(page.getByText('Promo code is no longer valid for this selection.')).toBeVisible();
+        await expect(page.getByText(/Code applied: updating discount/)).toHaveCount(0);
+        expect(quoteBodies).toHaveLength(1);
         await page.getByRole('button', { name: 'Proceed to Checkout', exact: true }).click();
         await expect(page.getByText('This promo code no longer applies to your selection. Remove it or choose eligible tickets.')).toBeVisible();
         await expect(page.getByLabel('Checkout', { exact: true })).toHaveCount(0);

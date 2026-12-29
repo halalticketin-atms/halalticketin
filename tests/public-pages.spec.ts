@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 
 const viewports = {
     mobile: { width: 390, height: 844 },
@@ -80,43 +80,39 @@ test.describe('Public Pages - Browse Events', () => {
     test.beforeEach(async ({ page }) => {
         // Mock the public events API
         await page.route('**/api/v1/public/events**', route => {
-            route.fulfill({
-                status: 200,
-                contentType: 'application/json',
-                body: JSON.stringify({
-                    events: [
-                        {
-                            id: 'event_001',
-                            title: 'Community Gathering',
-                            slug: 'community-gathering',
-                            startDatetime: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
-                            endDatetime: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000 + 4 * 60 * 60 * 1000).toISOString(),
-                            timezone: 'Europe/London',
-                            city: 'London',
-                            country: 'UK',
-                            bannerImageUrl: null,
-                            organizerName: 'Test Organizer',
-                            lowestPrice: '0.00',
-                            currency: 'GBP'
-                        },
-                        {
-                            id: 'event_002',
-                            title: 'Charity Dinner',
-                            slug: 'charity-dinner',
-                            startDatetime: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString(),
-                            endDatetime: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000 + 4 * 60 * 60 * 1000).toISOString(),
-                            timezone: 'Europe/London',
-                            city: 'Manchester',
-                            country: 'UK',
-                            bannerImageUrl: null,
-                            organizerName: 'Charity Org',
-                            lowestPrice: '25.00',
-                            currency: 'GBP'
-                        }
-                    ],
-                    total: 2
-                })
-            });
+            route.fulfill({ json: {
+                events: [
+                    {
+                        id: 'event_001',
+                        title: 'Community Gathering',
+                        slug: 'community-gathering',
+                        startDatetime: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+                        endDatetime: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000 + 4 * 60 * 60 * 1000).toISOString(),
+                        timezone: 'Europe/London',
+                        city: 'London',
+                        country: 'UK',
+                        bannerImageUrl: null,
+                        organizerName: 'Test Organizer',
+                        lowestPrice: '0.00',
+                        currency: 'GBP'
+                    },
+                    {
+                        id: 'event_002',
+                        title: 'Charity Dinner',
+                        slug: 'charity-dinner',
+                        startDatetime: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString(),
+                        endDatetime: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000 + 4 * 60 * 60 * 1000).toISOString(),
+                        timezone: 'Europe/London',
+                        city: 'Manchester',
+                        country: 'UK',
+                        bannerImageUrl: null,
+                        organizerName: 'Charity Org',
+                        lowestPrice: '25.00',
+                        currency: 'GBP'
+                    }
+                ],
+                total: 2
+            } });
         });
     });
 
@@ -146,58 +142,44 @@ test.describe('Public Pages - Browse Events', () => {
 
 });
 
-test.describe('Public Pages - Event Detail', () => {
-    test.beforeEach(async ({ page }) => {
-        // Mock event detail API
-        await page.route('**/api/v1/public/events/test-event', route => {
-            route.fulfill({
-                status: 200,
-                contentType: 'application/json',
-                body: JSON.stringify({
-                    event: {
-                        id: 'event_001',
-                        organizerId: 'org_123',
-                        title: 'Test Event',
-                        slug: 'test-event',
-                        description: 'A wonderful test event for the community.',
-                        startDatetime: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
-                        endDatetime: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000 + 4 * 60 * 60 * 1000).toISOString(),
-                        timezone: 'Europe/London',
-                        locationType: 'in_person',
-                        venue: 'Community Hall',
-                        address: '123 Test Street',
-                        city: 'London',
-                        country: 'UK',
-                        latitude: 51.5074,
-                        longitude: -0.1278,
-                        currency: 'GBP',
-                        organizerName: 'Test Organizer',
-                        absorbFee: false
-                    },
-                    tickets: [
-                        {
-                            id: 'ticket_001',
-                            name: 'General Admission',
-                            price: '25.00',
-                            currency: 'GBP',
-                            type: 'paid',
-                            available: 100
-                        },
-                        {
-                            id: 'ticket_002',
-                            name: 'Free Entry',
-                            price: '0.00',
-                            currency: 'GBP',
-                            type: 'free',
-                            available: 50
-                        }
-                    ]
-                })
-            });
-        });
-    });
+function londonEvent(durationHours = 4) {
+    const start = Date.now() + 7 * 24 * 60 * 60 * 1000;
+    return {
+        id: 'event_001',
+        organizerId: 'org_123',
+        title: 'Test Event',
+        slug: 'test-event',
+        description: 'A wonderful test event for the community.',
+        startDatetime: new Date(start).toISOString(),
+        endDatetime: new Date(start + durationHours * 60 * 60 * 1000).toISOString(),
+        timezone: 'Europe/London',
+        locationType: 'in_person',
+        venue: 'Community Hall',
+        address: '123 Test Street',
+        city: 'London',
+        country: 'UK',
+        latitude: 51.5074,
+        longitude: -0.1278,
+        currency: 'GBP',
+        organizerName: 'Test Organizer',
+        absorbFee: false
+    };
+}
 
+async function mockEventDetail(page: Page, event: object, tickets: object[] = []) {
+    await page.route('**/api/v1/public/events/test-event', route => route.fulfill({ json: { event, tickets } }));
+}
+
+function mockStandardEvent(page: Page) {
+    return mockEventDetail(page, londonEvent(), [
+        { id: 'ticket_001', name: 'General Admission', price: '25.00', currency: 'GBP', type: 'paid', available: 100 },
+        { id: 'ticket_002', name: 'Free Entry', price: '0.00', currency: 'GBP', type: 'free', available: 50 },
+    ]);
+}
+
+test.describe('Public Pages - Event Detail', () => {
     test('event detail page displays event information', async ({ page }) => {
+        await mockStandardEvent(page);
         await page.goto('/events/test-event');
         await page.waitForLoadState('networkidle');
 
@@ -209,33 +191,23 @@ test.describe('Public Pages - Event Detail', () => {
     });
 
     test('event detail shows the full date range for a multi-day event', async ({ page }) => {
-        await page.unroute('**/api/v1/public/events/test-event');
-        await page.route('**/api/v1/public/events/test-event', route => {
-            route.fulfill({
-                status: 200,
-                contentType: 'application/json',
-                body: JSON.stringify({
-                    event: {
-                        id: 'event_multi_day',
-                        organizerId: 'org_123',
-                        title: 'Multi-day Retreat',
-                        slug: 'test-event',
-                        description: 'A multi-day event.',
-                        startDatetime: '2026-10-03T15:00:00.000Z',
-                        endDatetime: '2026-10-05T17:00:00.000Z',
-                        timezone: 'Europe/Dublin',
-                        isMultiDay: true,
-                        locationType: 'in_person',
-                        venue: 'Retreat Centre',
-                        city: 'Offaly',
-                        country: 'Ireland',
-                        currency: 'EUR',
-                        organizerName: 'Test Organiser',
-                        absorbFee: false,
-                    },
-                    tickets: [],
-                }),
-            });
+        await mockEventDetail(page, {
+            id: 'event_multi_day',
+            organizerId: 'org_123',
+            title: 'Multi-day Retreat',
+            slug: 'test-event',
+            description: 'A multi-day event.',
+            startDatetime: '2026-10-03T15:00:00.000Z',
+            endDatetime: '2026-10-05T17:00:00.000Z',
+            timezone: 'Europe/Dublin',
+            isMultiDay: true,
+            locationType: 'in_person',
+            venue: 'Retreat Centre',
+            city: 'Offaly',
+            country: 'Ireland',
+            currency: 'EUR',
+            organizerName: 'Test Organiser',
+            absorbFee: false,
         });
 
         await page.goto('/events/test-event');
@@ -247,35 +219,15 @@ test.describe('Public Pages - Event Detail', () => {
     });
 
     test('legacy event without coordinates keeps location text and directions but omits the map', async ({ page }) => {
-        await page.unroute('**/api/v1/public/events/test-event');
-        await page.route('**/api/v1/public/events/test-event', route => {
-            route.fulfill({
-                status: 200,
-                contentType: 'application/json',
-                body: JSON.stringify({
-                    event: {
-                        id: 'event_legacy',
-                        organizerId: 'org_123',
-                        title: 'Legacy Event',
-                        slug: 'test-event',
-                        description: 'Legacy location event.',
-                        startDatetime: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
-                        endDatetime: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000 + 2 * 60 * 60 * 1000).toISOString(),
-                        timezone: 'Europe/London',
-                        locationType: 'in_person',
-                        venue: 'Legacy Hall',
-                        address: '1 Old Street',
-                        city: 'London',
-                        country: 'UK',
-                        latitude: null,
-                        longitude: null,
-                        currency: 'GBP',
-                        organizerName: 'Test Organizer',
-                        absorbFee: false,
-                    },
-                    tickets: [],
-                }),
-            });
+        await mockEventDetail(page, {
+            ...londonEvent(2),
+            id: 'event_legacy',
+            title: 'Legacy Event',
+            description: 'Legacy location event.',
+            venue: 'Legacy Hall',
+            address: '1 Old Street',
+            latitude: null,
+            longitude: null,
         });
 
         await page.goto('/events/test-event');
@@ -286,6 +238,7 @@ test.describe('Public Pages - Event Detail', () => {
 
 
     test('event detail page is responsive', async ({ page }) => {
+        await mockStandardEvent(page);
         await page.setViewportSize(viewports.mobile);
         await page.goto('/events/test-event');
         await page.waitForLoadState('networkidle');
@@ -298,6 +251,7 @@ test.describe('Public Pages - Event Detail', () => {
     });
 
     test('mobile single tap opens checkout dialog after selecting a ticket', async ({ page }) => {
+        await mockStandardEvent(page);
         await page.setViewportSize(viewports.mobile);
         await page.goto('/events/test-event');
         await page.waitForLoadState('networkidle');
@@ -314,77 +268,34 @@ test.describe('Public Pages - Event Detail', () => {
     });
 
     test('event waitlist dropdown excludes tickets that do not accept signups', async ({ page }) => {
-        await page.unroute('**/api/v1/public/events/test-event');
-        await page.route('**/api/v1/public/events/test-event', route => {
-            route.fulfill({
-                status: 200,
-                contentType: 'application/json',
-                body: JSON.stringify({
-                    event: {
-                        id: 'event_waitlist',
-                        organizerId: 'org_123',
-                        title: 'Test Event',
-                        slug: 'test-event',
-                        description: 'A wonderful test event for the community.',
-                        startDatetime: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
-                        endDatetime: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000 + 4 * 60 * 60 * 1000).toISOString(),
-                        timezone: 'Europe/London',
-                        locationType: 'in_person',
-                        venue: 'Community Hall',
-                        address: '123 Test Street',
-                        city: 'London',
-                        country: 'UK',
-                        latitude: 51.5074,
-                        longitude: -0.1278,
-                        currency: 'GBP',
-                        organizerName: 'Test Organizer',
-                        absorbFee: false,
-                        waitlistEnabled: true,
-                        isSoldOut: true,
-                    },
-                    tickets: [
-                        {
-                            id: 'general',
-                            name: 'General',
-                            description: null,
-                            price: '25.00',
-                            currency: 'GBP',
-                            type: 'paid',
-                            visibility: 'public',
-                            waitlistEnabled: true,
-                            maxQuantity: 10,
-                            minPerOrder: 1,
-                            maxPerOrder: 4,
-                            salesStart: null,
-                            salesEnd: null,
-                            earlyBirdPrice: null,
-                            earlyBirdEndDate: null,
-                            isSoldOut: true,
-                            soldOutReason: 'event_capacity',
-                        },
-                        {
-                            id: 'early',
-                            name: 'Early Bird',
-                            description: null,
-                            price: '15.00',
-                            currency: 'GBP',
-                            type: 'paid',
-                            visibility: 'public',
-                            waitlistEnabled: false,
-                            maxQuantity: 10,
-                            minPerOrder: 1,
-                            maxPerOrder: 4,
-                            salesStart: null,
-                            salesEnd: null,
-                            earlyBirdPrice: null,
-                            earlyBirdEndDate: null,
-                            isSoldOut: true,
-                            soldOutReason: 'event_capacity',
-                        },
-                    ],
-                })
-            });
-        });
+        const general = {
+            id: 'general',
+            name: 'General',
+            description: null,
+            price: '25.00',
+            currency: 'GBP',
+            type: 'paid',
+            visibility: 'public',
+            waitlistEnabled: true,
+            maxQuantity: 10,
+            minPerOrder: 1,
+            maxPerOrder: 4,
+            salesStart: null,
+            salesEnd: null,
+            earlyBirdPrice: null,
+            earlyBirdEndDate: null,
+            isSoldOut: true,
+            soldOutReason: 'event_capacity',
+        };
+        await mockEventDetail(page, {
+            ...londonEvent(),
+            id: 'event_waitlist',
+            waitlistEnabled: true,
+            isSoldOut: true,
+        }, [
+            general,
+            { ...general, id: 'early', name: 'Early Bird', price: '15.00', waitlistEnabled: false },
+        ]);
 
         await page.goto('/events/test-event');
         await page.waitForLoadState('networkidle');
@@ -436,11 +347,7 @@ test.describe('Public Pages - 404 Handling', () => {
 
     test('displays 404 for non-existent events', async ({ page }) => {
         await page.route('**/api/v1/public/events/non-existent**', route => {
-            route.fulfill({
-                status: 404,
-                contentType: 'application/json',
-                body: JSON.stringify({ error: { code: 'NOT_FOUND', message: 'Event not found' } })
-            });
+            route.fulfill({ status: 404, json: { error: { code: 'NOT_FOUND', message: 'Event not found' } } });
         });
 
         await page.goto('/events/non-existent-event-slug');

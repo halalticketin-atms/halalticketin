@@ -1,161 +1,20 @@
 import { expect, test, type Page } from '@playwright/test';
-
-const marketingConsentCookieValue = encodeURIComponent(
-  JSON.stringify({
-    analytics: false,
-    marketing: true,
-    guest: true,
-    updatedAt: '2026-04-12T12:00:00.000Z',
-    version: 2,
-  }),
-);
-
-function buildEventPayload({
-  slug,
-  eventId,
-  organizerId,
-  title,
-  tiktokPixelId,
-}: {
-  slug: string;
-  eventId: string;
-  organizerId: string;
-  title: string;
-  tiktokPixelId: string;
-}) {
-  return {
-    event: {
-      id: eventId,
-      organizerId,
-      title,
-      slug,
-      description: 'A wonderful test event for the community.',
-      startDatetime: '2030-05-01T18:00:00.000Z',
-      endDatetime: '2030-05-01T20:00:00.000Z',
-      timezone: 'Europe/London',
-      locationType: 'in_person',
-      venue: 'Community Hall',
-      address: '123 Test Street',
-      city: 'London',
-      country: 'UK',
-      currency: 'GBP',
-      organizerName: 'Test Organizer',
-      organizerAvatarUrl: null,
-      canContactOrganizer: true,
-      category: 'Conference',
-      absorbFee: false,
-      feeTier: 'payg',
-      customBookingFee: null,
-      metaPixelId: null,
-      tracking: {
-        metaPixelId: null,
-        googleAnalyticsMeasurementId: null,
-        tiktokPixelId,
-      },
-      status: 'published',
-      attendeeInfoMode: 'buyer_only',
-      customQuestions: [],
-      totalCapacity: 100,
-      ticketsSold: 0,
-      remainingCapacity: 100,
-      isSoldOut: false,
-      isFavorited: null,
-    },
-    tickets: [
-      {
-        id: 'ticket_001',
-        name: 'General Admission',
-        description: null,
-        price: '25.00',
-        currency: 'GBP',
-        maxQuantity: 10,
-        minPerOrder: null,
-        maxPerOrder: 10,
-        type: 'paid',
-        visibility: 'public',
-        salesStart: null,
-        salesEnd: null,
-        customFee: null,
-        absorbFee: false,
-        earlyBirdPrice: null,
-        earlyBirdEndDate: null,
-        ticketsSold: 0,
-        remainingQuantity: 10,
-        isSoldOut: false,
-        soldOutReason: null,
-      },
-    ],
-  };
-}
-
-function buildQuotePayload(quantity: number) {
-  const subtotal = 25 * quantity;
-  const platformFee = 3 * quantity;
-  const processingFee = 1 * quantity;
-  const processingFeeVat = 0.2 * quantity;
-
-  return {
-    success: true,
-    currency: 'GBP',
-    subtotal,
-    discount: 0,
-    organizerFee: 0,
-    platformFee,
-    processingFee,
-    processingFeeVat,
-    total: subtotal + platformFee + processingFee + processingFeeVat,
-    useCreditsApplied: false,
-    creditsApplied: 0,
-    paidTicketCount: quantity,
-    promoCodeApplied: false,
-    lineAllocations: [
-      {
-        lineIndex: 0,
-        ticketTypeId: 'ticket_001',
-        requestedQuantity: quantity,
-        promoCoveredQuantity: 0,
-        creditCoveredQuantity: 0,
-        feeBearingQuantity: quantity,
-        organizerFeePerCreditUnit: 0,
-      },
-    ],
-  };
-}
+import {
+  admission, event, itemisedOrder, marketingOnly, routeConsentEvents, routeOrganizer, routeQuote,
+} from './support/tracking';
 
 const successOrderPayload = {
-  orderId: 'order_123',
-  status: 'completed',
-  totalAmount: 29.2,
-  currency: 'GBP',
-  organizerId: 'org_123',
-  eventId: 'event_001',
-  organizerName: 'Test Organizer',
-  organizerContactEmail: 'contact@example.com',
-  metaPixelId: null,
-  metaEventId: null,
+  ...itemisedOrder,
   tiktokEventId: 'tiktok_event_123',
-  tracking: {
-    googleAnalyticsMeasurementId: null,
-    tiktokPixelId: 'CABC12345',
-  },
-  trackingItems: [
-    {
-      ticketTypeId: 'ticket_001',
-      ticketName: 'General Admission',
-      quantity: 1,
-      unitPrice: 25,
-    },
-  ],
-  tickets: [
-    {
-      id: 'ticket_instance_001',
-      ticketCode: 'TICKET-001',
-      ticketType: 'General Admission',
-      attendeeName: 'Buyer Name',
-      attendeeEmail: 'buyer@example.com',
-    },
-  ],
+  tracking: { googleAnalyticsMeasurementId: null, tiktokPixelId: 'CABC12345' },
 };
+
+function routeEvent(page: Page, details = event, tiktokPixelId = 'CABC12345') {
+  const tracking = { metaPixelId: null, googleAnalyticsMeasurementId: null, tiktokPixelId };
+  return page.route(`**/api/v1/public/events/${details.slug}`, route => route.fulfill({
+    json: { event: { ...details, tracking }, tickets: [admission] },
+  }));
+}
 
 async function routeTikTok(page: Page, scriptRequests: string[]) {
   await page.route('**analytics.tiktok.com/**', async (route) => {
@@ -164,52 +23,6 @@ async function routeTikTok(page: Page, scriptRequests: string[]) {
       status: 200,
       contentType: 'application/javascript',
       body: '',
-    });
-  });
-}
-
-async function routeConsentEvents(page: Page) {
-  await page.route('**/api/v1/consent/events', async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ success: true }),
-    });
-  });
-}
-
-async function routeOrganizer(page: Page, organizerId: string) {
-  await page.route(`**/api/v1/public/organizers/${organizerId}`, async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        organizer: {
-          id: organizerId,
-          name: 'Test Organizer',
-          bio: null,
-          avatarUrl: null,
-          website: null,
-          socialLinks: null,
-          city: 'London',
-          country: 'UK',
-          followerCount: 0,
-        },
-        upcomingEvents: [],
-        pastEvents: [],
-      }),
-    });
-  });
-}
-
-async function routeQuote(page: Page, eventId = 'event_001') {
-  await page.route(`**/api/v1/events/${eventId}/checkout/quote`, async (route) => {
-    const request = route.request().postDataJSON() as { items?: Array<{ quantity?: number }> } | null;
-    const quantity = request?.items?.reduce((sum, item) => sum + (item.quantity ?? 0), 0) ?? 0;
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify(buildQuotePayload(quantity || 1)),
     });
   });
 }
@@ -240,20 +53,8 @@ test.describe('TikTok Pixel smoke', () => {
     await routeTikTok(page, scriptRequests);
     await context.clearCookies();
 
-    await page.route('**/api/v1/public/events/test-event', async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify(buildEventPayload({
-          slug: 'test-event',
-          eventId: 'event_001',
-          organizerId: 'org_123',
-          title: 'Test Event',
-          tiktokPixelId: 'CABC12345',
-        })),
-      });
-    });
-    await routeOrganizer(page, 'org_123');
+    await routeEvent(page);
+    await routeOrganizer(page);
     await routeQuote(page);
 
     await page.goto('/events/test-event');
@@ -291,22 +92,9 @@ test.describe('TikTok Pixel smoke', () => {
   test('fires TikTok Purchase once with event_id on checkout success', async ({ page, context }) => {
     const scriptRequests: string[] = [];
     await routeTikTok(page, scriptRequests);
-    await context.addCookies([
-      {
-        name: 'ht_consent',
-        value: marketingConsentCookieValue,
-        domain: '127.0.0.1',
-        path: '/',
-      },
-    ]);
+    await context.addCookies([marketingOnly]);
 
-    await page.route('**/api/v1/orders/order_123/status', async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify(successOrderPayload),
-      });
-    });
+    await page.route('**/api/v1/orders/order_123/status', route => route.fulfill({ json: successOrderPayload }));
 
     await page.goto('/checkout/success?order_id=order_123');
     await page.waitForLoadState('networkidle');
@@ -351,12 +139,7 @@ test.describe('TikTok Pixel smoke', () => {
     const scriptRequests: string[] = [];
     await routeTikTok(page, scriptRequests);
     await context.addCookies([
-      {
-        name: 'ht_consent',
-        value: marketingConsentCookieValue,
-        domain: '127.0.0.1',
-        path: '/',
-      },
+      marketingOnly,
       {
         name: '_ttp',
         value: 'ttp_cookie_123',
@@ -370,20 +153,8 @@ test.describe('TikTok Pixel smoke', () => {
         path: '/',
       },
     ]);
-    await page.route('**/api/v1/public/events/test-event', async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify(buildEventPayload({
-          slug: 'test-event',
-          eventId: 'event_001',
-          organizerId: 'org_123',
-          title: 'Test Event',
-          tiktokPixelId: 'CABC12345',
-        })),
-      });
-    });
-    await routeOrganizer(page, 'org_123');
+    await routeEvent(page);
+    await routeOrganizer(page);
     await routeQuote(page);
 
     await page.goto('/events/test-event');
@@ -406,41 +177,12 @@ test.describe('TikTok Pixel smoke', () => {
   test('targets the current event pixel after navigating between events', async ({ page, context }) => {
     const scriptRequests: string[] = [];
     await routeTikTok(page, scriptRequests);
-    await context.addCookies([
-      {
-        name: 'ht_consent',
-        value: marketingConsentCookieValue,
-        domain: '127.0.0.1',
-        path: '/',
-      },
-    ]);
+    await context.addCookies([marketingOnly]);
 
-    await page.route('**/api/v1/public/events/test-event', async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify(buildEventPayload({
-          slug: 'test-event',
-          eventId: 'event_001',
-          organizerId: 'org_123',
-          title: 'First Event',
-          tiktokPixelId: 'CABC12345',
-        })),
-      });
-    });
-    await page.route('**/api/v1/public/events/second-event', async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify(buildEventPayload({
-          slug: 'second-event',
-          eventId: 'event_002',
-          organizerId: 'org_456',
-          title: 'Second Event',
-          tiktokPixelId: 'CSECOND999',
-        })),
-      });
-    });
+    await routeEvent(page, { ...event, title: 'First Event' });
+    await routeEvent(page, {
+      ...event, slug: 'second-event', id: 'event_002', organizerId: 'org_456', title: 'Second Event',
+    }, 'CSECOND999');
     await routeOrganizer(page, 'org_123');
     await routeOrganizer(page, 'org_456');
 

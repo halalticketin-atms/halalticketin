@@ -29,14 +29,6 @@ export interface CheckInStatsRecord {
     percentage: number;
 }
 
-export interface ScanResult {
-    valid: boolean;
-    alreadyCheckedIn?: boolean;
-    requiresClaim?: boolean;
-    message: string;
-    ticket?: CheckInTicketRecord;
-}
-
 export interface ScanAndCheckInResponse {
     status: 'success' | 'already_checked_in' | 'needs_claim';
     message: string;
@@ -88,12 +80,6 @@ export const listCheckInTickets = async (
 
 export const getCheckInStats = async (eventId: string) => {
     return api.get<CheckInStatsRecord>(`/api/v1/events/${eventId}/check-in/stats`);
-};
-
-export const scanTicketCode = async (eventId: string, ticketCode: string) => {
-    return api.post<ScanResult>(`/api/v1/events/${eventId}/check-in/scan`, {
-        ticketCode,
-    });
 };
 
 export const scanAndCheckInTicket = async (eventId: string, ticketCode: string) => {
