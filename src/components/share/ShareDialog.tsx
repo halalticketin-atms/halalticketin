@@ -1,6 +1,5 @@
 'use client';
 
-import { useMemo } from 'react';
 import {
     Copy,
     Facebook,
@@ -100,11 +99,8 @@ function ShareTile({ item, disabled }: { item: ShareItem; disabled: boolean }) {
 }
 
 export function ShareDialog({ open, onOpenChange, title, text, url }: ShareDialogProps) {
-    const resolvedUrl = useMemo(() => {
-        if (url) return url;
-        if (typeof window === 'undefined') return '';
-        return window.location.href;
-    }, [url]);
+    // The dialog can mount before client-side navigation updates the address bar.
+    const resolvedUrl = url || (typeof window === 'undefined' ? '' : window.location.href);
 
     const shareTitle = title?.trim() || 'Share link';
     const shareText = [text?.trim() || title?.trim() || 'Check this out', resolvedUrl]

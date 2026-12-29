@@ -178,6 +178,22 @@ function mockStandardEvent(page: Page) {
 }
 
 test.describe('Public Pages - Event Detail', () => {
+    test('Share uses the latest event URL after client-side navigation', async ({ page }) => {
+        await mockStandardEvent(page);
+        await page.goto('/events/test-event');
+        const share = page.getByRole('button', { name: 'Share event' });
+        await expect(share).toBeEnabled();
+
+        await page.evaluate(() => history.replaceState(null, '', '?ref=community#tickets'));
+        await share.click();
+
+        const dialog = page.getByRole('dialog');
+        await expect(dialog.getByText(page.url(), { exact: true })).toBeVisible();
+        await expect(dialog.getByRole('link', { name: 'Facebook' })).toHaveAttribute(
+            'href', `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(page.url())}`,
+        );
+    });
+
     test('event detail page displays event information', async ({ page }) => {
         await mockStandardEvent(page);
         await page.goto('/events/test-event');
