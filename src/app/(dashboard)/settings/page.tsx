@@ -169,7 +169,7 @@ function MetaDeliveryStatus({ delivery }: { delivery: MetaPurchaseDelivery | nul
     return (
         <p className="text-xs text-destructive">
             {delivery.status === 'rejected'
-                ? `We couldn't send the last sale to Meta, on ${date}. If this keeps happening, check that the token belongs to this Pixel.`
+                ? `We couldn't send the last sale to Meta, on ${date}. If this keeps happening, check that the token is still valid for this Pixel, or look in Meta Events Manager.`
                 : `We couldn't confirm that the last sale reached Meta, on ${date}. Retries stop 47 hours after a sale.`}
         </p>
     );
@@ -216,22 +216,8 @@ export default function SettingsPage() {
     const [activeTab, setActiveTab] = useState<SettingsTab>('profile');
 
     useEffect(() => {
-        if (!requestedTab) {
-            return;
-        }
-
-        const validTabIds: SettingsTab[] = ['profile', 'organizer-profile', 'currency', 'marketing', 'payments'];
-        if (!validTabIds.includes(requestedTab as SettingsTab)) {
-            return;
-        }
-
-        const nextTab = requestedTab as SettingsTab;
-        const tabConfig = TABS.find(tab => tab.id === nextTab);
-        if (tabConfig?.organizerOnly && !hasActiveOrganizer) {
-            return;
-        }
-
-        setActiveTab(nextTab);
+        const tab = TABS.find(({ id }) => id === requestedTab);
+        if (tab && (!tab.organizerOnly || hasActiveOrganizer)) setActiveTab(tab.id);
     }, [hasActiveOrganizer, requestedTab]);
 
     // Start fresh for each organiser, so typed details and late saves never reach another one.
