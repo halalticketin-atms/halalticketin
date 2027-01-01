@@ -169,7 +169,7 @@ function MetaDeliveryStatus({ delivery }: { delivery: MetaPurchaseDelivery | nul
     return (
         <p className="text-xs text-destructive">
             {delivery.status === 'rejected'
-                ? `We couldn't send the last sale to Meta, on ${date}. Check that the token belongs to this Pixel, or save a new one.`
+                ? `We couldn't send the last sale to Meta, on ${date}. If this keeps happening, check that the token belongs to this Pixel.`
                 : `We couldn't confirm that the last sale reached Meta, on ${date}. Retries stop 47 hours after a sale.`}
         </p>
     );
@@ -210,6 +210,17 @@ function MarketingActions({
 }
 
 export default function SettingsPage() {
+    const { activeOrganizerId } = useOrganizers();
+    const [activeTab, setActiveTab] = useState<SettingsTab>('profile');
+
+    // Start fresh for each organiser, so typed details and late saves never reach another one.
+    return <SettingsContent key={activeOrganizerId} activeTab={activeTab} setActiveTab={setActiveTab} />;
+}
+
+function SettingsContent({ activeTab, setActiveTab }: {
+    activeTab: SettingsTab;
+    setActiveTab: (tab: SettingsTab) => void;
+}) {
     const router = useRouter();
     const pathname = usePathname();
     const searchParams = useSearchParams();
@@ -225,7 +236,6 @@ export default function SettingsPage() {
         currentOrganizer.status === 'active' &&
         ['owner', 'co_owner'].includes(currentOrganizer.role);
 
-    const [activeTab, setActiveTab] = useState<SettingsTab>('profile');
     const [selectedCurrency, setSelectedCurrency] = useState<string>(
         currentOrganizer?.defaultCurrency || 'GBP'
     );
@@ -241,7 +251,6 @@ export default function SettingsPage() {
     const [metaCapiError, setMetaCapiError] = useState<string | null>(null);
     // undefined: not loaded or unavailable. null: nothing sent with this Pixel and token yet.
     const [metaDelivery, setMetaDelivery] = useState<MetaPurchaseDelivery | null>();
-    const shownOrganizerId = useRef(activeOrganizerId);
     const [ga4Settings, setGa4Settings] = useState<Ga4SettingsForm>();
     const activeGa4Settings = ga4Settings?.organizerId === activeOrganizerId ? ga4Settings : undefined;
     const ga4MeasurementInput = activeGa4Settings?.measurementId ?? '';
@@ -333,7 +342,7 @@ export default function SettingsPage() {
         }
 
         setActiveTab(nextTab);
-    }, [hasActiveOrganizer, searchParams]);
+    }, [hasActiveOrganizer, searchParams, setActiveTab]);
 
     useEffect(() => {
         const nextOrganizerId = resolveSingleOrganizerPaymentSetupSelection({
@@ -416,27 +425,24 @@ export default function SettingsPage() {
 
     useEffect(() => {
         setMetaPixelInput(currentOrganizer?.metaPixelId || '');
-    }, [currentOrganizer?.id, currentOrganizer?.metaPixelId]);
+    }, [currentOrganizer?.metaPixelId]);
 
     useEffect(() => {
         setMetaCapiTokenInput('');
-    }, [currentOrganizer?.id, currentOrganizer?.metaCapiTokenLast4]);
+    }, [currentOrganizer?.metaCapiTokenLast4]);
 
     useEffect(() => {
-        // Never leave one organiser's tracking details on screen for another.
-        shownOrganizerId.current = activeOrganizerId;
-        setMetaPixelStatus(null);
-        setMetaCapiStatus(null);
-        setMetaDelivery(undefined);
-        setTiktokPixelInput('');
-        setCurrentTiktokPixelId('');
-        setTiktokEventsApiTokenInput('');
-        setCurrentTiktokEventsApiTokenLast4(null);
-        setGoogleAdsConversionInput('');
-        setGoogleAdsPurchaseLabelInput('');
-        setCurrentGoogleAdsConversionId('');
-        setCurrentGoogleAdsPurchaseLabel('');
-        if (!activeOrganizerId) return;
+        if (!activeOrganizerId) {
+            setTiktokPixelInput('');
+            setCurrentTiktokPixelId('');
+            setTiktokEventsApiTokenInput('');
+            setCurrentTiktokEventsApiTokenLast4(null);
+            setGoogleAdsConversionInput('');
+            setGoogleAdsPurchaseLabelInput('');
+            setCurrentGoogleAdsConversionId('');
+            setCurrentGoogleAdsPurchaseLabel('');
+            return;
+        }
 
         let cancelled = false;
 
@@ -472,9 +478,11 @@ export default function SettingsPage() {
                     typeof googleAdsIntegration.publicConfig.purchaseConversionLabel === 'string'
                         ? googleAdsIntegration.publicConfig.purchaseConversionLabel
                         : '';
-                setMetaDelivery(
-                    response.integrations.find((integration) => integration.provider === 'meta')?.purchaseDelivery
-                );
+                const delivery = response.integrations.find(
+                    (integration) => integration.provider === 'meta'
+                )?.purchaseDelivery;
+                // A save made while this loaded has already cleared the old result.
+                setMetaDelivery((current) => current === undefined ? delivery : current);
                 setGa4Settings(ga4SettingsFromIntegration(activeOrganizerId, ga4Integration));
                 setTiktokPixelInput(tiktokPixelId);
                 setCurrentTiktokPixelId(tiktokPixelId);
@@ -488,6 +496,14 @@ export default function SettingsPage() {
             .catch(() => {
                 if (cancelled) return;
                 setGa4Settings(ga4SettingsFromIntegration(activeOrganizerId));
+                setTiktokPixelInput('');
+                setCurrentTiktokPixelId('');
+                setTiktokEventsApiTokenInput('');
+                setCurrentTiktokEventsApiTokenLast4(null);
+                setGoogleAdsConversionInput('');
+                setGoogleAdsPurchaseLabelInput('');
+                setCurrentGoogleAdsConversionId('');
+                setCurrentGoogleAdsPurchaseLabel('');
             });
 
         return () => {
@@ -674,7 +690,6 @@ export default function SettingsPage() {
     const handleSaveMetaPixel = async () => {
         if (!activeOrganizerId) return;
 
-        const isShown = () => shownOrganizerId.current === activeOrganizerId;
         setIsSavingMetaPixel(true);
         setMetaPixelStatus(null);
         setMetaPixelError(null);
@@ -685,14 +700,11 @@ export default function SettingsPage() {
             await api.patch(`/api/v1/organizers/${activeOrganizerId}`, {
                 metaPixelId: payloadValue === '' ? null : payloadValue
             });
-            if (isShown()) {
-                setMetaPixelStatus('success');
-                setMetaDelivery(null);
-            }
+            setMetaPixelStatus('success');
+            setMetaDelivery(null);
             await refresh();
-            setTimeout(() => isShown() && setMetaPixelStatus(null), 2000);
+            setTimeout(() => setMetaPixelStatus(null), 2000);
         } catch (error) {
-            if (!isShown()) return;
             const message =
                 error instanceof Error ? error.message : 'Failed to update Meta Pixel ID. Please try again.';
             setMetaPixelStatus('error');
@@ -705,7 +717,6 @@ export default function SettingsPage() {
     const handleSaveMetaCapiToken = async (clearToken: boolean) => {
         if (!activeOrganizerId) return;
 
-        const isShown = () => shownOrganizerId.current === activeOrganizerId;
         setIsSavingMetaCapiToken(true);
         setMetaCapiStatus(null);
         setMetaCapiError(null);
@@ -716,15 +727,12 @@ export default function SettingsPage() {
             await api.patch(`/api/v1/organizers/${activeOrganizerId}`, {
                 metaCapiToken: clearToken ? null : (payloadValue === '' ? null : payloadValue)
             });
-            if (isShown()) {
-                setMetaCapiStatus('success');
-                setMetaDelivery(null);
-                setMetaCapiTokenInput('');
-            }
+            setMetaCapiStatus('success');
+            setMetaDelivery(null);
+            setMetaCapiTokenInput('');
             await refresh();
-            setTimeout(() => isShown() && setMetaCapiStatus(null), 2000);
+            setTimeout(() => setMetaCapiStatus(null), 2000);
         } catch (error) {
-            if (!isShown()) return;
             const message =
                 error instanceof Error ? error.message : 'Failed to update Meta CAPI token. Please try again.';
             setMetaCapiStatus('error');
@@ -1656,14 +1664,7 @@ export default function SettingsPage() {
 
                                     <div className="space-y-6 max-w-3xl">
                                         <section className={MARKETING_SECTION_CLASS}>
-                                            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                                                <h3 className="text-lg font-semibold">Meta</h3>
-                                                {metaCapiActive && currentOrganizer?.metaCapiTokenLast4 && (
-                                                    <span className="inline-flex w-fit rounded-full border border-cyan-200 bg-background/80 px-2.5 py-1 text-xs text-muted-foreground dark:border-cyan-900">
-                                                        CAPI ••••{currentOrganizer.metaCapiTokenLast4}
-                                                    </span>
-                                                )}
-                                            </div>
+                                            <h3 className="text-lg font-semibold">Meta</h3>
 
                                             <div className="mt-5 grid gap-4 lg:grid-cols-2">
                                                 <div className={MARKETING_FIELD_CLASS}>

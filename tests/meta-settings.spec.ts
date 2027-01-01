@@ -21,14 +21,18 @@ test('keeps Meta details with their organiser and shows a rejected sale', async 
       ],
     },
   }));
-  await page.route('**/api/v1/organizers/*/tracking-integrations', route => route.fulfill({
-    json: {
-      integrations: [{
-        provider: 'meta', enabled: true, publicConfig: { pixelId: '111111111111111' }, secretLast4: 'abcd',
-        purchaseDelivery: { status: route.request().url().includes(first) ? 'rejected' : 'sent', at: '2026-12-20T14:03:00.000Z' },
-      }],
-    },
-  }));
+  let statusLoaded = Promise.resolve();
+  await page.route('**/api/v1/organizers/*/tracking-integrations', async route => {
+    await statusLoaded;
+    await route.fulfill({
+      json: {
+        integrations: [{
+          provider: 'meta', enabled: true, publicConfig: { pixelId: '111111111111111' }, secretLast4: 'abcd',
+          purchaseDelivery: { status: route.request().url().includes(first) ? 'rejected' : 'sent', at: '2026-12-20T14:03:00.000Z' },
+        }],
+      },
+    });
+  });
 
   let finishSave = () => {};
   const saveHeld = new Promise<void>(resolve => { finishSave = resolve; });
@@ -59,4 +63,17 @@ test('keeps Meta details with their organiser and shows a rejected sale', async 
   await expect(page.getByLabel('Conversions API token')).toHaveValue('token-for-the-second-organiser');
   await expect(page.getByText('Meta accepted the last sale we sent, on 20 December 2026.')).toBeVisible();
   await expect(page.getByText('Token saved.')).toBeHidden();
+
+  // A status that loads after a new token is saved describes the old token.
+  let finishLoading = () => {};
+  statusLoaded = new Promise<void>(resolve => { finishLoading = resolve; });
+  await page.goto(`/settings?tab=marketing&organizerId=${second}`);
+  await page.getByLabel('Conversions API token').fill('replacement-token');
+  await page.getByRole('button', { name: 'Save Token', exact: true }).click();
+  await expect(page.getByText('No result yet.')).toBeVisible();
+  const loaded = page.waitForResponse('**/tracking-integrations');
+  finishLoading();
+  await (await loaded).finished();
+  await page.waitForLoadState('networkidle');
+  await expect(page.getByText('No result yet.')).toBeVisible();
 });
