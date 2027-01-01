@@ -314,7 +314,6 @@ test.describe('Meta Pixel smoke', () => {
         content_type: 'product',
         num_items: 1,
         content_ids: ['event_001'],
-        content_name: 'Test Event',
       },
       {
         eventID: 'meta_event_123',

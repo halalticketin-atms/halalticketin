@@ -72,7 +72,6 @@ export const completedOrder = {
   currency: 'GBP',
   organizerId: event.organizerId,
   eventId: event.id,
-  eventTitle: event.title,
   organizerName: event.organizerName,
   organizerContactEmail: 'contact@example.com',
   metaPixelId: null,

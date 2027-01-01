@@ -75,7 +75,6 @@ describe('mapMarketingEventToMeta', () => {
                 content_type: 'product',
                 num_items: 1,
                 content_ids: ['event_001'],
-                content_name: 'Test Event',
             },
             options: { eventId: 'meta_event_123' },
         });

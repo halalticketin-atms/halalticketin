@@ -34,12 +34,9 @@ const mapItemsToContents = (items?: MarketingTicketItem[]) => {
         .sort((a, b) => a.id.localeCompare(b.id));
 };
 
-const addPublicEvent = (params: Record<string, unknown>, payload: MarketingEventPayload) => {
-    if (payload.publicEventId) {
-        params.content_ids = [payload.publicEventId];
-    }
-    if (payload.publicEventTitle) {
-        params.content_name = payload.publicEventTitle;
+const addPublicEventContentId = (params: Record<string, unknown>, publicEventId?: string | null) => {
+    if (publicEventId) {
+        params.content_ids = [publicEventId];
     }
 };
 
@@ -66,7 +63,10 @@ export const mapMarketingEventToMeta = (
             currency: payload.currency,
             content_type: 'product',
         };
-        addPublicEvent(params, payload);
+        addPublicEventContentId(params, payload.publicEventId);
+        if (payload.publicEventTitle) {
+            params.content_name = payload.publicEventTitle;
+        }
 
         return {
             pixelId,
@@ -87,7 +87,10 @@ export const mapMarketingEventToMeta = (
             num_items: payload.numItems ?? undefined,
             content_type: 'product',
         };
-        addPublicEvent(params, payload);
+        addPublicEventContentId(params, payload.publicEventId);
+        if (payload.publicEventTitle) {
+            params.content_name = payload.publicEventTitle;
+        }
         const contents = mapItemsToContents(payload.items);
         if (contents) {
             params.contents = contents;
@@ -114,7 +117,8 @@ export const mapMarketingEventToMeta = (
             content_type: 'product',
             num_items: payload.numItems ?? undefined,
         };
-        addPublicEvent(params, payload);
+        // No event name here: tied to a buyer, it could reveal their religion or health.
+        addPublicEventContentId(params, payload.publicEventId);
 
         return {
             pixelId,
