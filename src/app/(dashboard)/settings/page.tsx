@@ -100,6 +100,12 @@ interface TrackingIntegrationSummary {
     enabled: boolean;
     publicConfig: Record<string, unknown>;
     secretLast4: string | null;
+    purchaseDelivery?: MetaPurchaseDelivery | null;
+}
+
+interface MetaPurchaseDelivery {
+    status: 'sent' | 'rejected' | 'failed';
+    at: string;
 }
 
 interface Ga4SettingsForm {
@@ -143,6 +149,24 @@ function SaveStatus({ status, saved, error }: {
         <p className="text-sm text-destructive flex items-center gap-1">
             <AlertCircle className="h-4 w-4" />
             {error}
+        </p>
+    );
+}
+
+function MetaDeliveryStatus({ delivery }: { delivery: MetaPurchaseDelivery | null }) {
+    if (!delivery) {
+        return <p className="text-xs text-muted-foreground">After your next sale, this will show whether Meta accepted it.</p>;
+    }
+
+    const date = new Date(delivery.at).toLocaleDateString('en-GB', { dateStyle: 'long' });
+    if (delivery.status === 'sent') {
+        return <p className="text-xs text-emerald-600">Meta accepted the last sale we sent, on {date}.</p>;
+    }
+    return (
+        <p className="text-xs text-destructive">
+            {delivery.status === 'rejected'
+                ? `Meta rejected the last sale we sent, on ${date}. Check that the token belongs to this Pixel, or save a new one.`
+                : `The last sale we sent, on ${date}, didn't reach Meta. We retry automatically for up to 2 days.`}
         </p>
     );
 }
@@ -211,6 +235,7 @@ export default function SettingsPage() {
     const [isSavingMetaCapiToken, setIsSavingMetaCapiToken] = useState(false);
     const [metaCapiStatus, setMetaCapiStatus] = useState<'success' | 'error' | null>(null);
     const [metaCapiError, setMetaCapiError] = useState<string | null>(null);
+    const [metaDelivery, setMetaDelivery] = useState<MetaPurchaseDelivery | null>(null);
     const [ga4Settings, setGa4Settings] = useState<Ga4SettingsForm>();
     const activeGa4Settings = ga4Settings?.organizerId === activeOrganizerId ? ga4Settings : undefined;
     const ga4MeasurementInput = activeGa4Settings?.measurementId ?? '';
@@ -385,24 +410,26 @@ export default function SettingsPage() {
 
     useEffect(() => {
         setMetaPixelInput(currentOrganizer?.metaPixelId || '');
-    }, [currentOrganizer?.metaPixelId]);
+    }, [currentOrganizer?.id, currentOrganizer?.metaPixelId]);
 
     useEffect(() => {
         setMetaCapiTokenInput('');
-    }, [currentOrganizer?.metaCapiTokenLast4]);
+    }, [currentOrganizer?.id, currentOrganizer?.metaCapiTokenLast4]);
 
     useEffect(() => {
-        if (!activeOrganizerId) {
-            setTiktokPixelInput('');
-            setCurrentTiktokPixelId('');
-            setTiktokEventsApiTokenInput('');
-            setCurrentTiktokEventsApiTokenLast4(null);
-            setGoogleAdsConversionInput('');
-            setGoogleAdsPurchaseLabelInput('');
-            setCurrentGoogleAdsConversionId('');
-            setCurrentGoogleAdsPurchaseLabel('');
-            return;
-        }
+        // Never leave one organiser's tracking details on screen for another.
+        setMetaPixelStatus(null);
+        setMetaCapiStatus(null);
+        setMetaDelivery(null);
+        setTiktokPixelInput('');
+        setCurrentTiktokPixelId('');
+        setTiktokEventsApiTokenInput('');
+        setCurrentTiktokEventsApiTokenLast4(null);
+        setGoogleAdsConversionInput('');
+        setGoogleAdsPurchaseLabelInput('');
+        setCurrentGoogleAdsConversionId('');
+        setCurrentGoogleAdsPurchaseLabel('');
+        if (!activeOrganizerId) return;
 
         let cancelled = false;
 
@@ -438,6 +465,9 @@ export default function SettingsPage() {
                     typeof googleAdsIntegration.publicConfig.purchaseConversionLabel === 'string'
                         ? googleAdsIntegration.publicConfig.purchaseConversionLabel
                         : '';
+                setMetaDelivery(
+                    response.integrations.find((integration) => integration.provider === 'meta')?.purchaseDelivery ?? null
+                );
                 setGa4Settings(ga4SettingsFromIntegration(activeOrganizerId, ga4Integration));
                 setTiktokPixelInput(tiktokPixelId);
                 setCurrentTiktokPixelId(tiktokPixelId);
@@ -451,14 +481,6 @@ export default function SettingsPage() {
             .catch(() => {
                 if (cancelled) return;
                 setGa4Settings(ga4SettingsFromIntegration(activeOrganizerId));
-                setTiktokPixelInput('');
-                setCurrentTiktokPixelId('');
-                setTiktokEventsApiTokenInput('');
-                setCurrentTiktokEventsApiTokenLast4(null);
-                setGoogleAdsConversionInput('');
-                setGoogleAdsPurchaseLabelInput('');
-                setCurrentGoogleAdsConversionId('');
-                setCurrentGoogleAdsPurchaseLabel('');
             });
 
         return () => {
@@ -656,6 +678,7 @@ export default function SettingsPage() {
                 metaPixelId: payloadValue === '' ? null : payloadValue
             });
             setMetaPixelStatus('success');
+            setMetaDelivery(null);
             await refresh();
             setTimeout(() => setMetaPixelStatus(null), 2000);
         } catch (error) {
@@ -682,6 +705,7 @@ export default function SettingsPage() {
                 metaCapiToken: clearToken ? null : (payloadValue === '' ? null : payloadValue)
             });
             setMetaCapiStatus('success');
+            setMetaDelivery(null);
             setMetaCapiTokenInput('');
             await refresh();
             setTimeout(() => setMetaCapiStatus(null), 2000);
@@ -1673,9 +1697,12 @@ export default function SettingsPage() {
                                                             Connect this token to send the original Meta ad click ID with embedded purchases when buyers allow marketing tracking.
                                                         </p>
                                                         {metaCapiConnected && (
-                                                            <p className="text-xs text-emerald-600">
-                                                                Connected (••••{currentOrganizer?.metaCapiTokenLast4})
-                                                            </p>
+                                                            <>
+                                                                <p className="text-xs text-muted-foreground">
+                                                                    Token saved (••••{currentOrganizer?.metaCapiTokenLast4})
+                                                                </p>
+                                                                <MetaDeliveryStatus delivery={metaDelivery} />
+                                                            </>
                                                         )}
                                                         <SaveStatus
                                                             status={metaCapiStatus}

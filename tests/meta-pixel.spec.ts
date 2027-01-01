@@ -116,6 +116,7 @@ test.describe('Meta Pixel smoke', () => {
         currency: 'GBP',
         num_items: 1,
         content_ids: ['event_001'],
+        content_name: 'Test Event',
         content_type: 'product',
         contents: [
           {
@@ -137,6 +138,7 @@ test.describe('Meta Pixel smoke', () => {
         currency: 'GBP',
         num_items: 1,
         content_ids: ['event_001'],
+        content_name: 'Test Event',
         content_type: 'product',
         contents: [
           {
@@ -156,6 +158,7 @@ test.describe('Meta Pixel smoke', () => {
         currency: 'GBP',
         num_items: 2,
         content_ids: ['event_001'],
+        content_name: 'Test Event',
         content_type: 'product',
         contents: [
           {
@@ -187,6 +190,7 @@ test.describe('Meta Pixel smoke', () => {
         currency: 'GBP',
         num_items: 1,
         content_ids: ['event_001'],
+        content_name: 'Test Event',
         content_type: 'product',
         contents: [
           {
@@ -232,6 +236,7 @@ test.describe('Meta Pixel smoke', () => {
         currency: 'GBP',
         num_items: 2,
         content_ids: ['event_001'],
+        content_name: 'Test Event',
         content_type: 'product',
         contents: [
           {
@@ -270,6 +275,7 @@ test.describe('Meta Pixel smoke', () => {
         currency: 'GBP',
         num_items: 1,
         content_ids: ['event_001'],
+        content_name: 'Test Event',
         content_type: 'product',
         contents: [
           {
@@ -308,11 +314,23 @@ test.describe('Meta Pixel smoke', () => {
         content_type: 'product',
         num_items: 1,
         content_ids: ['event_001'],
+        content_name: 'Test Event',
       },
       {
         eventID: 'meta_event_123',
       },
     ]);
+  });
+
+  test('does not send Purchase again when the success page is refreshed', async ({ page }) => {
+    const purchases = async () => (await getFbqCalls(page)).filter((call) => call[2] === 'Purchase').length;
+    await page.goto('/checkout/success?order_id=order_123');
+    await expect.poll(purchases).toBe(1);
+
+    await page.reload();
+    await expect(page.getByText('TICKET-001')).toBeVisible();
+    await page.waitForLoadState('networkidle');
+    expect(await purchases()).toBe(0);
   });
 
   test('keeps hosted tickets visible after an account switch and only reports for the purchasing account', async ({ page }) => {

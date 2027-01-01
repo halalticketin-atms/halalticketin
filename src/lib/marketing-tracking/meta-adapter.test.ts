@@ -32,6 +32,7 @@ describe('mapMarketingEventToMeta', () => {
             mapMarketingEventToMeta(event, {
                 providerTargets: { metaPixelId: '123456789012345' },
                 publicEventId: 'event_001',
+                publicEventTitle: 'Test Event',
                 value,
                 currency: 'GBP',
                 numItems: 1,
@@ -45,6 +46,7 @@ describe('mapMarketingEventToMeta', () => {
                 currency: 'GBP',
                 num_items: 1,
                 content_ids: ['event_001'],
+                content_name: 'Test Event',
                 content_type: 'product',
                 contents: [{ id: 'ticket_001', quantity: 1, item_price: 25 }],
             },
@@ -58,6 +60,7 @@ describe('mapMarketingEventToMeta', () => {
                 providerTargets: { metaPixelId: '123456789012345' },
                 eventId: 'meta_event_123',
                 publicEventId: 'event_001',
+                publicEventTitle: 'Test Event',
                 value: 29.2,
                 currency: 'GBP',
                 numItems: 1,
@@ -72,6 +75,7 @@ describe('mapMarketingEventToMeta', () => {
                 content_type: 'product',
                 num_items: 1,
                 content_ids: ['event_001'],
+                content_name: 'Test Event',
             },
             options: { eventId: 'meta_event_123' },
         });

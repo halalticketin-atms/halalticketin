@@ -68,6 +68,7 @@ interface OrderStatus {
     currency: string;
     organizerId: string;
     eventId: string;
+    eventTitle?: string | null;
     organizerName: string | null;
     organizerContactEmail: string | null;
     metaPixelId: string | null;
@@ -378,6 +379,7 @@ function CheckoutSuccessContent() {
                     eventId,
                     organizerId: orderStatus.organizerId,
                     publicEventId: orderStatus.eventId,
+                    publicEventTitle: orderStatus.eventTitle,
                     value: orderStatus.totalAmount,
                     currency: orderStatus.currency,
                     numItems: orderStatus.tickets?.length,
