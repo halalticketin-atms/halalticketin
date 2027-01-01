@@ -155,7 +155,11 @@ function SaveStatus({ status, saved, error }: {
 
 function MetaDeliveryStatus({ delivery }: { delivery: MetaPurchaseDelivery | null }) {
     if (!delivery) {
-        return <p className="text-xs text-muted-foreground">After your next sale, this will show whether Meta accepted it.</p>;
+        return (
+            <p className="text-xs text-muted-foreground">
+                No result yet. This updates after a sale where the buyer is 18 or over and allows marketing tracking.
+            </p>
+        );
     }
 
     const date = new Date(delivery.at).toLocaleDateString('en-GB', { dateStyle: 'long' });
@@ -165,8 +169,8 @@ function MetaDeliveryStatus({ delivery }: { delivery: MetaPurchaseDelivery | nul
     return (
         <p className="text-xs text-destructive">
             {delivery.status === 'rejected'
-                ? `Meta rejected the last sale we sent, on ${date}. Check that the token belongs to this Pixel, or save a new one.`
-                : `The last sale we sent, on ${date}, didn't reach Meta. We retry automatically for up to 2 days.`}
+                ? `We couldn't send the last sale to Meta, on ${date}. Check that the token belongs to this Pixel, or save a new one.`
+                : `We couldn't confirm that the last sale reached Meta, on ${date}. Retries stop 47 hours after a sale.`}
         </p>
     );
 }
@@ -235,7 +239,9 @@ export default function SettingsPage() {
     const [isSavingMetaCapiToken, setIsSavingMetaCapiToken] = useState(false);
     const [metaCapiStatus, setMetaCapiStatus] = useState<'success' | 'error' | null>(null);
     const [metaCapiError, setMetaCapiError] = useState<string | null>(null);
-    const [metaDelivery, setMetaDelivery] = useState<MetaPurchaseDelivery | null>(null);
+    // undefined: not loaded or unavailable. null: nothing sent with this Pixel and token yet.
+    const [metaDelivery, setMetaDelivery] = useState<MetaPurchaseDelivery | null>();
+    const shownOrganizerId = useRef(activeOrganizerId);
     const [ga4Settings, setGa4Settings] = useState<Ga4SettingsForm>();
     const activeGa4Settings = ga4Settings?.organizerId === activeOrganizerId ? ga4Settings : undefined;
     const ga4MeasurementInput = activeGa4Settings?.measurementId ?? '';
@@ -418,9 +424,10 @@ export default function SettingsPage() {
 
     useEffect(() => {
         // Never leave one organiser's tracking details on screen for another.
+        shownOrganizerId.current = activeOrganizerId;
         setMetaPixelStatus(null);
         setMetaCapiStatus(null);
-        setMetaDelivery(null);
+        setMetaDelivery(undefined);
         setTiktokPixelInput('');
         setCurrentTiktokPixelId('');
         setTiktokEventsApiTokenInput('');
@@ -466,7 +473,7 @@ export default function SettingsPage() {
                         ? googleAdsIntegration.publicConfig.purchaseConversionLabel
                         : '';
                 setMetaDelivery(
-                    response.integrations.find((integration) => integration.provider === 'meta')?.purchaseDelivery ?? null
+                    response.integrations.find((integration) => integration.provider === 'meta')?.purchaseDelivery
                 );
                 setGa4Settings(ga4SettingsFromIntegration(activeOrganizerId, ga4Integration));
                 setTiktokPixelInput(tiktokPixelId);
@@ -667,6 +674,7 @@ export default function SettingsPage() {
     const handleSaveMetaPixel = async () => {
         if (!activeOrganizerId) return;
 
+        const isShown = () => shownOrganizerId.current === activeOrganizerId;
         setIsSavingMetaPixel(true);
         setMetaPixelStatus(null);
         setMetaPixelError(null);
@@ -677,11 +685,14 @@ export default function SettingsPage() {
             await api.patch(`/api/v1/organizers/${activeOrganizerId}`, {
                 metaPixelId: payloadValue === '' ? null : payloadValue
             });
-            setMetaPixelStatus('success');
-            setMetaDelivery(null);
+            if (isShown()) {
+                setMetaPixelStatus('success');
+                setMetaDelivery(null);
+            }
             await refresh();
-            setTimeout(() => setMetaPixelStatus(null), 2000);
+            setTimeout(() => isShown() && setMetaPixelStatus(null), 2000);
         } catch (error) {
+            if (!isShown()) return;
             const message =
                 error instanceof Error ? error.message : 'Failed to update Meta Pixel ID. Please try again.';
             setMetaPixelStatus('error');
@@ -694,6 +705,7 @@ export default function SettingsPage() {
     const handleSaveMetaCapiToken = async (clearToken: boolean) => {
         if (!activeOrganizerId) return;
 
+        const isShown = () => shownOrganizerId.current === activeOrganizerId;
         setIsSavingMetaCapiToken(true);
         setMetaCapiStatus(null);
         setMetaCapiError(null);
@@ -704,12 +716,15 @@ export default function SettingsPage() {
             await api.patch(`/api/v1/organizers/${activeOrganizerId}`, {
                 metaCapiToken: clearToken ? null : (payloadValue === '' ? null : payloadValue)
             });
-            setMetaCapiStatus('success');
-            setMetaDelivery(null);
-            setMetaCapiTokenInput('');
+            if (isShown()) {
+                setMetaCapiStatus('success');
+                setMetaDelivery(null);
+                setMetaCapiTokenInput('');
+            }
             await refresh();
-            setTimeout(() => setMetaCapiStatus(null), 2000);
+            setTimeout(() => isShown() && setMetaCapiStatus(null), 2000);
         } catch (error) {
+            if (!isShown()) return;
             const message =
                 error instanceof Error ? error.message : 'Failed to update Meta CAPI token. Please try again.';
             setMetaCapiStatus('error');
@@ -1694,14 +1709,16 @@ export default function SettingsPage() {
                                                             placeholder="Paste token from Meta Events Manager"
                                                         />
                                                         <p id="metaCapiEmbedHelp" className="text-xs text-muted-foreground">
-                                                            Connect this token to send the original Meta ad click ID with embedded purchases when buyers allow marketing tracking.
+                                                            Sends sales to Meta from our server too, when buyers allow marketing tracking. Embedded checkout needs it to pass on the Meta ad click.
                                                         </p>
                                                         {metaCapiConnected && (
                                                             <>
                                                                 <p className="text-xs text-muted-foreground">
                                                                     Token saved (••••{currentOrganizer?.metaCapiTokenLast4})
                                                                 </p>
-                                                                <MetaDeliveryStatus delivery={metaDelivery} />
+                                                                {!metaCapiActive ? (
+                                                                    <p className="text-xs text-muted-foreground">Add your Pixel ID to start sending sales.</p>
+                                                                ) : metaDelivery !== undefined && <MetaDeliveryStatus delivery={metaDelivery} />}
                                                             </>
                                                         )}
                                                         <SaveStatus
