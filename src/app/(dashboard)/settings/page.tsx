@@ -210,8 +210,29 @@ function MarketingActions({
 }
 
 export default function SettingsPage() {
-    const { activeOrganizerId } = useOrganizers();
+    const requestedTab = useSearchParams().get('tab');
+    const { activeOrganizerId, activeOrganizers } = useOrganizers();
+    const hasActiveOrganizer = activeOrganizers.length > 0;
     const [activeTab, setActiveTab] = useState<SettingsTab>('profile');
+
+    useEffect(() => {
+        if (!requestedTab) {
+            return;
+        }
+
+        const validTabIds: SettingsTab[] = ['profile', 'organizer-profile', 'currency', 'marketing', 'payments'];
+        if (!validTabIds.includes(requestedTab as SettingsTab)) {
+            return;
+        }
+
+        const nextTab = requestedTab as SettingsTab;
+        const tabConfig = TABS.find(tab => tab.id === nextTab);
+        if (tabConfig?.organizerOnly && !hasActiveOrganizer) {
+            return;
+        }
+
+        setActiveTab(nextTab);
+    }, [hasActiveOrganizer, requestedTab]);
 
     // Start fresh for each organiser, so typed details and late saves never reach another one.
     return <SettingsContent key={activeOrganizerId} activeTab={activeTab} setActiveTab={setActiveTab} />;
@@ -249,8 +270,13 @@ function SettingsContent({ activeTab, setActiveTab }: {
     const [isSavingMetaCapiToken, setIsSavingMetaCapiToken] = useState(false);
     const [metaCapiStatus, setMetaCapiStatus] = useState<'success' | 'error' | null>(null);
     const [metaCapiError, setMetaCapiError] = useState<string | null>(null);
-    // undefined: not loaded or unavailable. null: nothing sent with this Pixel and token yet.
-    const [metaDelivery, setMetaDelivery] = useState<MetaPurchaseDelivery | null>();
+    const [metaIntegration, setMetaIntegration] = useState<TrackingIntegrationSummary>();
+    // A result only applies to the Pixel and token it was loaded with.
+    const metaDelivery = metaIntegration && (
+        metaIntegration.publicConfig.pixelId === currentOrganizer?.metaPixelId &&
+        metaIntegration.secretLast4 === currentOrganizer?.metaCapiTokenLast4
+            ? metaIntegration.purchaseDelivery : null
+    );
     const [ga4Settings, setGa4Settings] = useState<Ga4SettingsForm>();
     const activeGa4Settings = ga4Settings?.organizerId === activeOrganizerId ? ga4Settings : undefined;
     const ga4MeasurementInput = activeGa4Settings?.measurementId ?? '';
@@ -323,26 +349,6 @@ function SettingsContent({ activeTab, setActiveTab }: {
 
     // Filter tabs based on active organizer status (not just any organizer)
     const visibleTabs = TABS.filter(tab => !tab.organizerOnly || hasActiveOrganizer);
-
-    useEffect(() => {
-        const requestedTab = searchParams.get('tab');
-        if (!requestedTab) {
-            return;
-        }
-
-        const validTabIds: SettingsTab[] = ['profile', 'organizer-profile', 'currency', 'marketing', 'payments'];
-        if (!validTabIds.includes(requestedTab as SettingsTab)) {
-            return;
-        }
-
-        const nextTab = requestedTab as SettingsTab;
-        const tabConfig = TABS.find(tab => tab.id === nextTab);
-        if (tabConfig?.organizerOnly && !hasActiveOrganizer) {
-            return;
-        }
-
-        setActiveTab(nextTab);
-    }, [hasActiveOrganizer, searchParams, setActiveTab]);
 
     useEffect(() => {
         const nextOrganizerId = resolveSingleOrganizerPaymentSetupSelection({
@@ -432,17 +438,7 @@ function SettingsContent({ activeTab, setActiveTab }: {
     }, [currentOrganizer?.metaCapiTokenLast4]);
 
     useEffect(() => {
-        if (!activeOrganizerId) {
-            setTiktokPixelInput('');
-            setCurrentTiktokPixelId('');
-            setTiktokEventsApiTokenInput('');
-            setCurrentTiktokEventsApiTokenLast4(null);
-            setGoogleAdsConversionInput('');
-            setGoogleAdsPurchaseLabelInput('');
-            setCurrentGoogleAdsConversionId('');
-            setCurrentGoogleAdsPurchaseLabel('');
-            return;
-        }
+        if (!activeOrganizerId) return;
 
         let cancelled = false;
 
@@ -478,11 +474,7 @@ function SettingsContent({ activeTab, setActiveTab }: {
                     typeof googleAdsIntegration.publicConfig.purchaseConversionLabel === 'string'
                         ? googleAdsIntegration.publicConfig.purchaseConversionLabel
                         : '';
-                const delivery = response.integrations.find(
-                    (integration) => integration.provider === 'meta'
-                )?.purchaseDelivery;
-                // A save made while this loaded has already cleared the old result.
-                setMetaDelivery((current) => current === undefined ? delivery : current);
+                setMetaIntegration(response.integrations.find((integration) => integration.provider === 'meta'));
                 setGa4Settings(ga4SettingsFromIntegration(activeOrganizerId, ga4Integration));
                 setTiktokPixelInput(tiktokPixelId);
                 setCurrentTiktokPixelId(tiktokPixelId);
@@ -496,14 +488,6 @@ function SettingsContent({ activeTab, setActiveTab }: {
             .catch(() => {
                 if (cancelled) return;
                 setGa4Settings(ga4SettingsFromIntegration(activeOrganizerId));
-                setTiktokPixelInput('');
-                setCurrentTiktokPixelId('');
-                setTiktokEventsApiTokenInput('');
-                setCurrentTiktokEventsApiTokenLast4(null);
-                setGoogleAdsConversionInput('');
-                setGoogleAdsPurchaseLabelInput('');
-                setCurrentGoogleAdsConversionId('');
-                setCurrentGoogleAdsPurchaseLabel('');
             });
 
         return () => {
@@ -701,7 +685,6 @@ function SettingsContent({ activeTab, setActiveTab }: {
                 metaPixelId: payloadValue === '' ? null : payloadValue
             });
             setMetaPixelStatus('success');
-            setMetaDelivery(null);
             await refresh();
             setTimeout(() => setMetaPixelStatus(null), 2000);
         } catch (error) {
@@ -728,7 +711,6 @@ function SettingsContent({ activeTab, setActiveTab }: {
                 metaCapiToken: clearToken ? null : (payloadValue === '' ? null : payloadValue)
             });
             setMetaCapiStatus('success');
-            setMetaDelivery(null);
             setMetaCapiTokenInput('');
             await refresh();
             setTimeout(() => setMetaCapiStatus(null), 2000);

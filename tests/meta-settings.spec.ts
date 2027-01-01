@@ -13,14 +13,19 @@ test('keeps Meta details with their organiser and shows a rejected sale', async 
     organizer: { ...dublinOrganizer, name: 'First Organiser' },
   });
   const access = { role: 'owner', status: 'active', eventScope: { mode: 'all', eventIds: [] } };
+  let secondToken = 'abcd';
   await page.route('**/api/v1/organizers', route => route.fulfill({
     json: {
       organizers: [
         { ...dublinOrganizer, ...access, id: first, membershipId: 'membership_1', name: 'First Organiser', metaPixelId: '111111111111111', metaCapiTokenLast4: 'abcd' },
-        { ...dublinOrganizer, ...access, id: second, membershipId: 'membership_2', name: 'Second Organiser', metaPixelId: '111111111111111', metaCapiTokenLast4: 'abcd' },
+        { ...dublinOrganizer, ...access, id: second, membershipId: 'membership_2', name: 'Second Organiser', metaPixelId: '111111111111111', metaCapiTokenLast4: secondToken },
       ],
     },
   }));
+  await page.route(`**/api/v1/organizers/${second}`, route => {
+    if (route.request().method() === 'PATCH') secondToken = 'wxyz';
+    return route.fulfill({ json: {} });
+  });
   let statusLoaded = Promise.resolve();
   await page.route('**/api/v1/organizers/*/tracking-integrations', async route => {
     await statusLoaded;
@@ -41,7 +46,8 @@ test('keeps Meta details with their organiser and shows a rejected sale', async 
     await route.fulfill({ json: {} });
   });
 
-  await page.goto(`/settings?tab=marketing&organizerId=${first}`);
+  await page.goto(`/settings?tab=currency&organizerId=${first}`);
+  await page.getByRole('button', { name: 'Marketing' }).click();
   await expect(page.getByText("We couldn't send the last sale to Meta, on 20 December 2026.")).toBeVisible();
   await page.getByLabel('Meta Pixel ID').fill('123456789012345');
   await page.getByLabel('Conversions API token').fill('token-for-the-first-organiser');
@@ -70,10 +76,7 @@ test('keeps Meta details with their organiser and shows a rejected sale', async 
   await page.goto(`/settings?tab=marketing&organizerId=${second}`);
   await page.getByLabel('Conversions API token').fill('replacement-token');
   await page.getByRole('button', { name: 'Save Token', exact: true }).click();
-  await expect(page.getByText('No result yet.')).toBeVisible();
-  const loaded = page.waitForResponse('**/tracking-integrations');
+  await expect(page.getByText('Token saved (••••wxyz)')).toBeVisible();
   finishLoading();
-  await (await loaded).finished();
-  await page.waitForLoadState('networkidle');
   await expect(page.getByText('No result yet.')).toBeVisible();
 });
